@@ -1,0 +1,29 @@
+diff --git a/fuse-native.c b/fuse-native.c
+index 4b842da00270dc16c548b940c9a830aa61f78440..12a2782cfc5bd9e624d651ad5070ca8977718a81 100644
+--- a/fuse-native.c
++++ b/fuse-native.c
+@@ -700,6 +700,12 @@ NAPI_METHOD(fuse_native_signal_init) {
+   return NULL;
+ }
+ 
++#ifdef __APPLE__
++static int fuse_native_setcrtime (const char *path, const struct timespec *tv) {
++  return 0;
++}
++#endif
++
+ static void * fuse_native_init (struct fuse_conn_info *conn) {
+   fuse_thread_locals_t *l = get_thread_locals();
+ 
+@@ -845,6 +851,11 @@ NAPI_METHOD(fuse_native_mount) {
+   if (implemented[op_mkdir]) ops.mkdir = fuse_native_mkdir;
+   if (implemented[op_rmdir]) ops.rmdir = fuse_native_rmdir;
+   if (implemented[op_init]) ops.init = fuse_native_init;
++#ifdef __APPLE__
++  // macFUSE's FSKit backend sets the creation time right after every create and mkdir, and a missing
++  // setcrtime fails that syscall with ENOSYS although the entry was made. Accept it: crtime isn't kept.
++  ops.setcrtime = fuse_native_setcrtime;
++#endif
+ 
+   int _argc = (strcmp(mntopts, "-o") <= 0) ? 1 : 2;
+   char *_argv[] = {
