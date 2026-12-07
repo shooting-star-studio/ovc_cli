@@ -5,7 +5,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE } from "./lib/config";
 
-const PUBLIC_PAGES = ["/login", "/signup"];
+const PUBLIC_PAGES = ["/login", "/signup", "/install"];
 const PUBLIC_API = ["/api/auth/login", "/api/auth/signup", "/api/auth/logout"];
 
 export function proxy(req: NextRequest) {

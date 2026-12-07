@@ -1,6 +1,8 @@
 # Release: Releases > Draft a new release > create a tag like v0.1.0 > untick "Set as the latest release"
 # (tick "Set as a pre-release" for betas) > Publish release.
-#   check tag -> build (5 targets, in parallel) -> attach the files -> mark the release latest
+#   check tag -> build (5 targets, in parallel) -> attach the files -> copy them to SILO -> mark the release latest
+# SILO is the public bucket ovc-releases on the VPS MinIO, served as https://ovc.shootingstarslab.tech/install.sh,
+# /install.ps1 and /releases/<tag>/... (deploy/scripts/publish-release.sh; one-time setup: docs/ci-cd.md).
 # Unticking "latest" keeps install.sh/install.ps1 on the previous release while this one has no files yet.
 # If a build fails, the release stays without files and not latest: fix and re-run the failed jobs, or delete
 # the release and its tag. Actions > release > Run workflow builds without touching any release (dry run).
@@ -97,13 +99,48 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { path: dist, merge-multiple: true }
       - name: Checksums
-        run: cd dist && cat *.sha256 > SHA256SUMS && ls -la
-      - name: Attach the files and mark the release latest
+        run: |
+          cp client/installation/install.sh client/installation/install.ps1 dist/
+          cd dist && cat *.sha256 > SHA256SUMS && rm -f *.sha256 && ls -la
+      - name: Attach the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$VERSION" --repo "$GITHUB_REPOSITORY" --clobber \
+            dist/*.tar.gz dist/*.zip dist/SHA256SUMS dist/install.sh dist/install.ps1
+      - name: SSH key
+        env:
+          VPS_SSH_KEY: ${{ secrets.REGISTRY_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.REGISTRY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      # Copies the same files to SILO. A pre-release only moves `beta`; a release also moves `latest`
+      # and replaces /install.sh and /install.ps1.
+      - name: Copy the files to SILO
+        timeout-minutes: 15
+        env:
+          VPS_HOST: ${{ secrets.REGISTRY_HOST }}
+          VPS_USER: ${{ secrets.REGISTRY_USER }}
+          VPS_PORT: ${{ vars.REGISTRY_PORT || '22' }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: deploy/scripts/publish-release.sh "$VERSION" dist $([ "$PRERELEASE" = true ] && echo --prerelease)
+      - name: Public check
+        timeout-minutes: 2
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          base=https://ovc.shootingstarslab.tech
+          curl -fsS --max-time 20 --retry 3 --retry-all-errors "$base/releases/$VERSION/SHA256SUMS"
+          if [ "$PRERELEASE" != true ]; then
+            [ "$(curl -fsS --max-time 20 --retry 3 --retry-all-errors "$base/releases/latest" | tr -d '[:space:]')" = "$VERSION" ]
+            curl -fsS --max-time 20 --retry 3 --retry-all-errors "$base/install.sh" | cmp - dist/install.sh
+          fi
+      - name: Mark the release latest
         env:
           GH_TOKEN: ${{ github.token }}
           PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
-          gh release upload "$VERSION" --repo "$GITHUB_REPOSITORY" --clobber \
-            dist/*.tar.gz dist/*.zip dist/SHA256SUMS client/installation/install.sh client/installation/install.ps1
           # pre-releases can't be latest; plain installs keep skipping them
           [ "$PRERELEASE" = true ] || gh release edit "$VERSION" --repo "$GITHUB_REPOSITORY" --latest

@@ -15,9 +15,11 @@ read a file nobody opened.
 ## Install
 
 ```
-curl -fsSL https://github.com/shooting-star-studio/ovc_cli/releases/latest/download/install.sh | sh    # Linux, macOS
-irm https://github.com/shooting-star-studio/ovc_cli/releases/latest/download/install.ps1 | iex         # Windows
+curl -fsSL https://ovc.shootingstarslab.tech/install.sh | sh    # Linux, macOS
+irm https://ovc.shootingstarslab.tech/install.ps1 | iex         # Windows
 ```
+
+https://ovc-dev.shootingstarslab.tech/install shows the right one for your system.
 
 The scripts download the latest release, check its checksum, install the file
 system driver ovc needs if it's missing, and put `ovc` on your `PATH`. Run the

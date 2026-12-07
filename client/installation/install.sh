@@ -1,19 +1,20 @@
 #!/bin/sh
 # Installs or upgrades ovc on Linux and macOS. Running it again upgrades in place.
 #
-#   curl -fsSL https://github.com/shooting-star-studio/ovc_cli/releases/latest/download/install.sh | sh
+#   curl -fsSL https://ovc.shootingstarslab.tech/install.sh | sh
 #   ... | sh -s -- --version 0.2.0     a specific release
 #   ... | sh -s -- --beta              the newest release, prereleases included
 #   ... | sh -s -- --yes               install missing system packages without asking
 #
 # Environment overrides:
-#   OVC_REPO         GitHub repository to download from (default shooting-star-studio/ovc_cli)
+#   OVC_DOWNLOAD_URL where releases are (default https://ovc.shootingstarslab.tech/releases)
 #   OVC_INSTALL_DIR  where ovc lives (default ~/.local/share/ovc); fixed, so autostart entries survive upgrades
 #   OVC_BIN_DIR      where the ovc link goes (default ~/.local/bin)
 #   OVC_ARCHIVE      install this local archive instead of downloading (testing)
 set -eu
 
-REPO="${OVC_REPO:-shooting-star-studio/ovc_cli}"
+DOWNLOAD_URL="${OVC_DOWNLOAD_URL:-https://ovc.shootingstarslab.tech/releases}"
+DOWNLOAD_URL="${DOWNLOAD_URL%/}"
 INSTALL_DIR="${OVC_INSTALL_DIR:-$HOME/.local/share/ovc}"
 BIN_DIR="${OVC_BIN_DIR:-$HOME/.local/bin}"
 VERSION=""
@@ -160,15 +161,17 @@ if [ -n "${OVC_ARCHIVE:-}" ]; then
   say "installing $OVC_ARCHIVE"
 else
   if [ -n "$VERSION" ]; then
-    base="https://github.com/$REPO/releases/download/v${VERSION#v}"
-  elif [ "$BETA" -eq 1 ]; then
-    # newest release of any kind; the list comes newest first
-    tag="$(fetch "https://api.github.com/repos/$REPO/releases?per_page=1" - 2>/dev/null | grep -m1 '"tag_name"' | cut -d'"' -f4 || true)"
-    [ -n "$tag" ] || die "could not find a release of $REPO"
-    base="https://github.com/$REPO/releases/download/$tag"
+    tag="v${VERSION#v}"
   else
-    base="https://github.com/$REPO/releases/latest/download"
+    # `latest` names the newest release, `beta` the newest including prereleases
+    channel=latest; [ "$BETA" -eq 1 ] && channel=beta
+    tag="$(fetch "$DOWNLOAD_URL/$channel" - 2>/dev/null | tr -d '[:space:]' || true)"
+    case "$tag" in
+      v[0-9]*) ;;
+      *) die "could not find the $channel release at $DOWNLOAD_URL/$channel" ;;
+    esac
   fi
+  base="$DOWNLOAD_URL/$tag"
   say "downloading $base/$ASSET"
   fetch "$base/$ASSET" "$TMP/$ASSET" || die "download failed: $base/$ASSET"
   fetch "$base/SHA256SUMS" "$TMP/SHA256SUMS" || die "download failed: $base/SHA256SUMS"

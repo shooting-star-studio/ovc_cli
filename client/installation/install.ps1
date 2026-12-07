@@ -1,11 +1,11 @@
 # Installs or upgrades ovc on Windows. Running it again upgrades in place.
 #
-#   irm https://github.com/shooting-star-studio/ovc_cli/releases/latest/download/install.ps1 | iex
+#   irm https://ovc.shootingstarslab.tech/install.ps1 | iex
 #
 # Settings, through environment variables set before running it:
 #   $env:OVC_VERSION = "0.2.0"     a specific release
 #   $env:OVC_CHANNEL = "beta"      the newest release, prereleases included
-#   $env:OVC_REPO                  GitHub repository to download from (default shooting-star-studio/ovc_cli)
+#   $env:OVC_DOWNLOAD_URL          where releases are (default https://ovc.shootingstarslab.tech/releases)
 #   $env:OVC_INSTALL_DIR           where ovc lives (default %LOCALAPPDATA%\Programs\ovc); fixed, so the
 #                                  logon entry written by `ovc daemon install` survives upgrades
 #   $env:OVC_ARCHIVE               install this local zip instead of downloading (testing)
@@ -18,7 +18,7 @@
   $ProgressPreference = 'SilentlyContinue' # the progress bar makes Invoke-WebRequest very slow in 5.1
   [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-  $Repo = if ($env:OVC_REPO) { $env:OVC_REPO } else { 'shooting-star-studio/ovc_cli' }
+  $DownloadUrl = (& { if ($env:OVC_DOWNLOAD_URL) { $env:OVC_DOWNLOAD_URL } else { 'https://ovc.shootingstarslab.tech/releases' } }).TrimEnd('/')
   $InstallDir = if ($env:OVC_INSTALL_DIR) { $env:OVC_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\ovc' }
   $Asset = 'ovc-windows-x64.zip'
   $Exe = Join-Path $InstallDir 'ovc.exe'
@@ -83,15 +83,15 @@
       if (Test-Path "$env:OVC_ARCHIVE.sha256") { Copy-Item "$env:OVC_ARCHIVE.sha256" $sums }
     } else {
       if ($env:OVC_VERSION) {
-        $base = "https://github.com/$Repo/releases/download/v$($env:OVC_VERSION.TrimStart('v'))"
-      } elseif ($env:OVC_CHANNEL -eq 'beta') {
-        # newest release of any kind; the list comes newest first
-        $tag = (Invoke-RestMethod -UseBasicParsing "https://api.github.com/repos/$Repo/releases?per_page=1")[0].tag_name
-        if (-not $tag) { throw "could not find a release of $Repo" }
-        $base = "https://github.com/$Repo/releases/download/$tag"
+        $tag = "v$($env:OVC_VERSION.TrimStart('v'))"
       } else {
-        $base = "https://github.com/$Repo/releases/latest/download"
+        # `latest` names the newest release, `beta` the newest including prereleases
+        $channel = if ($env:OVC_CHANNEL -eq 'beta') { 'beta' } else { 'latest' }
+        $tag = ''
+        try { $tag = ([string](Invoke-RestMethod -UseBasicParsing "$DownloadUrl/$channel")).Trim() } catch {}
+        if ($tag -notmatch '^v[0-9]') { throw "could not find the $channel release at $DownloadUrl/$channel" }
       }
+      $base = "$DownloadUrl/$tag"
       Write-Host "downloading $base/$Asset"
       Invoke-WebRequest -UseBasicParsing -Uri "$base/$Asset" -OutFile $zip
       Invoke-WebRequest -UseBasicParsing -Uri "$base/SHA256SUMS" -OutFile $sums

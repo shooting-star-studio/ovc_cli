@@ -110,3 +110,25 @@ Prod has sign-up closed. Create the first account inside an api pod, then type t
 
 - `VPS_USER` is the account `deploy.sh` already uses (root on the shared host). Anyone who can merge to `main` or push a `v*` tag can deploy, and so run commands there. Protect `main` (require a pull request) and limit who may create `v*` tags (Settings → Rules → Rulesets → tag rule).
 - To revoke CI access, delete the `ovc-github-deploy` line from the VPS user's `~/.ssh/authorized_keys` and delete the `REGISTRY_SSH_KEY` secret.
+
+## CLI releases on SILO
+
+Publishing a GitHub release runs [`.github/workflows/release.yml`](../.github/workflows/release.yml). After it attaches the files to the GitHub release, it runs [`deploy/scripts/publish-release.sh`](../deploy/scripts/publish-release.sh) over SSH, which copies the same files into the public MinIO bucket `ovc-releases`:
+
+| Object | Served as | Updated by |
+|---|---|---|
+| `releases/<tag>/*` (archives, `SHA256SUMS`, installers) | `https://ovc.shootingstarslab.tech/releases/<tag>/<file>` | every release |
+| `releases/beta` (text: newest tag) | `/releases/beta` | every release, pre-releases included |
+| `releases/latest` (text: newest tag) | `/releases/latest` | releases that aren't pre-releases |
+| `install.sh`, `install.ps1` | `/install.sh`, `/install.ps1` | releases that aren't pre-releases |
+
+The installers read `releases/latest` (or `beta`, or use `--version`) and download from `releases/<tag>/`. The `releases` Ingress in the chart serves these paths straight from the bucket; it is on in the dev release only (`values-dev.yaml`) and answers for both `ovc.shootingstarslab.tech` and `ovc-dev.shootingstarslab.tech`, so it works before prod is deployed. Keep `releases.enabled` off in prod. The web page `/install` shows the `curl` or `irm` command for the visitor's system.
+
+One-time setup, by the MinIO admin on the VPS. It creates the bucket (anonymous GetObject only, 10GiB quota), a user that can write only to it, and Secret `ovc-releases` in `ovc-server-prod` that the workflow reads:
+
+```bash
+.claude/skills/vps/scripts/copy.sh up deploy/scripts/setup-releases-in-pod.sh /root/
+.claude/skills/vps/scripts/run.sh 'bash /root/setup-releases-in-pod.sh; rm -f /root/setup-releases-in-pod.sh'
+```
+
+Then deploy dev (merge to `main`) so the Ingress exists. The workflow uses the same `REGISTRY_*` secrets as the deploy jobs.
