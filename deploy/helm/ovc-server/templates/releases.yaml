@@ -1,0 +1,57 @@
+{{- if and .Values.ingress.enabled .Values.releases.enabled }}
+{{- /* Public CLI downloads on releases.hosts (default: the web host), straight from the MinIO bucket that
+       deploy/scripts/publish-release.sh fills:
+         /install.sh, /install.ps1  -> <bucket>/install.sh, install.ps1 (latest release)
+         /releases/...              -> <bucket>/releases/... (archives, SHA256SUMS, latest/beta pointers)
+       The bucket allows anonymous GetObject only (deploy/scripts/setup-releases-in-pod.sh).
+       use-regex makes ingress-nginx treat every path on these hosts as a regex; the web
+       Ingress's "/" still matches everything else (ingress-nginx tries longer paths first). */}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: releases-silo
+  labels:
+    {{- include "ovc.labels" (dict "ctx" $ "component" "releases") | nindent 4 }}
+spec:
+  type: ExternalName
+  externalName: {{ .Values.releases.siloHost }}
+  ports:
+    - name: http
+      port: {{ .Values.silo.port }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: releases
+  labels:
+    {{- include "ovc.labels" (dict "ctx" $ "component" "releases") | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/use-regex: "true"
+    nginx.ingress.kubernetes.io/rewrite-target: /{{ .Values.releases.bucket }}/$1
+    # MinIO checks the Host header only on signed requests; send its own name anyway.
+    nginx.ingress.kubernetes.io/upstream-vhost: {{ .Values.releases.siloHost }}
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "600"
+    {{- with $.Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- with .Values.ingress.tls }}
+  tls:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  rules:
+    {{- range (.Values.releases.hosts | default (list .Values.ingress.webHost)) }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          - path: /(install\.sh|install\.ps1|releases/.+)$
+            pathType: ImplementationSpecific
+            backend:
+              service:
+                name: releases-silo
+                port:
+                  name: http
+    {{- end }}
+{{- end }}

@@ -54,6 +54,9 @@ spec:
               value: "http://ovc-api:3000"
             - name: OVC_PUBLIC_API_URL
               value: {{ .Values.web.publicApiUrl | quote }}
+            # Shown in the commands on /install.
+            - name: OVC_INSTALL_URL
+              value: {{ .Values.releases.publicUrl | quote }}
             # Sent as X-OVC-Proxy-Secret with session calls; same value as ovc-api's.
             - name: OVC_PROXY_SECRET
               valueFrom:

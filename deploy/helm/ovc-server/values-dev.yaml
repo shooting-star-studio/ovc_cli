@@ -17,3 +17,12 @@ ingress:
   enabled: true
   webHost: ovc-dev.shootingstarslab.tech
   apiHost: ovc-api-dev.shootingstarslab.tech
+
+releases:
+  # The CLI downloads are served by this release for both hosts, so
+  # https://ovc.shootingstarslab.tech/install.sh works whether or not prod is deployed.
+  # Keep releases.enabled off in values-prod.yaml.
+  enabled: true
+  hosts:
+    - ovc.shootingstarslab.tech
+    - ovc-dev.shootingstarslab.tech

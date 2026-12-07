@@ -12,6 +12,10 @@ export const apiInternalUrl = () =>
 export const publicApiUrl = () =>
   (process.env.OVC_PUBLIC_API_URL || "https://ovc-api.shootingstarslab.tech").replace(/\/+$/, "");
 
+/** Site the CLI installers are served from (/install.sh, /install.ps1); shown on /install. */
+export const installUrl = () =>
+  (process.env.OVC_INSTALL_URL || "https://ovc.shootingstarslab.tech").replace(/\/+$/, "");
+
 /**
  * Shared secret the API checks (X-OVC-Proxy-Secret) before it accepts `Authorization: Session`,
  * so only this app can use session ids. Set the same value as the API's OVC_PROXY_SECRET.

@@ -74,6 +74,20 @@ silo:
   namespace: registry   # for the NetworkPolicy egress rule
   bucket: ovc-objects
 
+# ---------------------------------------------------------------- CLI releases
+# The release workflow copies every CLI release into the public bucket below
+# (deploy/scripts/publish-release.sh). With ingress on, the web host serves it:
+# /install.sh, /install.ps1 and /releases/<tag>/<file>. The /install page shows the commands.
+# Enable it in ONE release only (dev, see values-dev.yaml): two Ingresses claiming the same
+# host and paths would be ambiguous.
+releases:
+  enabled: false
+  hosts: []      # hosts that serve the files; empty = ingress.webHost
+  bucket: ovc-releases
+  siloHost: minio.registry.svc.cluster.local   # the shared MinIO, reached from ingress-nginx
+  # Host the install commands on /install point at (the prod web host, where releases are public).
+  publicUrl: https://ovc.shootingstarslab.tech
+
 # ---------------------------------------------------------------- MongoDB
 mongodb:
   image: mongo:8
