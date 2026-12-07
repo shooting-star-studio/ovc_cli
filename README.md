@@ -138,11 +138,6 @@ All state is in one folder: `~/.ovc` (set `OVC_HOME` to use another).
 - Clone and push always use the `main` branch.
 - Merge commits store a `parents` list that older clients and servers ignore,
   so they'd fetch or push only the first side. Upgrade clients and the server together.
-- On macOS (seen with macFUSE 5.5 on macOS 26.5), creating a file or directory
-  inside a mount reports "Function not implemented", although the entry is
-  created. macFUSE sets the creation time (`setcrtime`), which
-  `@cocalc/fuse-native` can't handle. Editing, renaming and deleting work, and so
-  do pull, merge and rebase.
 - A file renamed and edited in the same change isn't recognized as a rename
   (the other side's edit comes back as a modify/delete conflict). With several
   merge bases (criss-cross merges) the newest is used, which can conflict more
