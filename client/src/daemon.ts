@@ -1,4 +1,4 @@
-import { createServer } from "net";
+import { connect, createServer } from "net";
 import { mkdirSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "fs";
 import { createHash } from "crypto";
 import { join } from "path";
@@ -191,8 +191,20 @@ async function shutdown() {
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 
-// a stale unix socket file blocks listen(); Windows named pipes vanish with their process
-if (process.platform !== "win32" && existsSync(SOCK_PATH)) unlinkSync(SOCK_PATH);
+// A stale unix socket file blocks listen(), so remove it, but only when no daemon answers on it: deleting a live
+// daemon's socket would leave two daemons serving the same mounts. Windows named pipes vanish with their process,
+// and a second listen() on a live one fails.
+if (process.platform !== "win32" && existsSync(SOCK_PATH)) {
+  const live = await new Promise<boolean>((resolve) => {
+    const s = connect(SOCK_PATH, () => (s.destroy(), resolve(true)));
+    s.on("error", () => resolve(false));
+  });
+  if (live) {
+    console.error(`ovc daemon already running on ${SOCK_PATH}`);
+    process.exit(0); // not a failure: launchd/systemd must not restart it in a loop
+  }
+  unlinkSync(SOCK_PATH);
+}
 
 const server = createServer((socket) => {
   let buf = "";

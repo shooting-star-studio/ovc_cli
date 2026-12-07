@@ -209,9 +209,10 @@ say "installed $("$INSTALL_DIR/ovc" --version) to $INSTALL_DIR"
 # systemd user manager (e.g. WSL without systemd) ovc starts the daemon itself, so restart one only if it was running.
 unit="$HOME/.config/systemd/user/ovc-daemon.service"
 plist="$HOME/Library/LaunchAgents/com.ovc.daemon.plist"
-if [ "$OS" = linux ] && [ -f "$unit" ] && has systemctl; then
+# Only restart an entry that runs this install; one left by an older ovc-dev points at a source checkout.
+if [ "$OS" = linux ] && grep -qF "$INSTALL_DIR/" "$unit" 2>/dev/null && has systemctl; then
   systemctl --user restart ovc-daemon.service && say "restarted the ovc daemon service"
-elif [ "$OS" = darwin ] && [ -f "$plist" ]; then
+elif [ "$OS" = darwin ] && grep -qF "$INSTALL_DIR/" "$plist" 2>/dev/null; then
   launchctl kickstart -k "gui/$(id -u)/com.ovc.daemon" && say "restarted the ovc daemon agent"
 elif { [ "$OS" = darwin ] || systemctl --user show-environment >/dev/null 2>&1; } && "$INSTALL_DIR/ovc" daemon install; then
   say "the ovc daemon starts at login"

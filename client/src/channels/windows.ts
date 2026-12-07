@@ -610,7 +610,9 @@ if (!isMainThread && workerData?.ovcFetcher) {
 
 // the per-user Run key: starts the daemon at logon without admin rights (a logon task in Task Scheduler needs them)
 const RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
-const RUN_VALUE = "ovc-daemon";
+// ovc-dev (running from source) keeps its own value, like boot.ts. Same test as FROM_SOURCE in ipc.ts, which
+// can't be imported here: ipc.ts imports this module.
+const RUN_VALUE = import.meta.url.endsWith(".ts") ? "ovc-daemon-dev" : "ovc-daemon";
 
 /** Makes the daemon start at logon, and starts it now. */
 export function installTask(argv: string[]): string[] {
