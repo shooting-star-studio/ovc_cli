@@ -3,7 +3,7 @@ import { mkdirSync, existsSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { installTask, uninstallTask } from "../channels/windows.ts";
-import { OVC_DIR } from "../core/ipc.ts";
+import { FROM_SOURCE, OVC_DIR } from "../core/ipc.ts";
 
 /** Argv that runs the daemon. Absolute node path: systemd and launchd start with a bare PATH. */
 export function daemonCommand(): string[] {
@@ -18,9 +18,12 @@ export function daemonCommand(): string[] {
   return [node, join(import.meta.dir, "..", "daemon.ts")];
 }
 
-const LINUX_UNIT = join(homedir(), ".config", "systemd", "user", "ovc-daemon.service");
-const MACOS_PLIST = join(homedir(), "Library", "LaunchAgents", "com.ovc.daemon.plist");
-const LABEL = "com.ovc.daemon";
+// Running from source gets its own names, so ovc-dev and an installed release don't overwrite each other's entry.
+const SUFFIX = FROM_SOURCE ? "-dev" : "";
+const UNIT = `ovc-daemon${SUFFIX}.service`;
+const LABEL = `com.ovc.daemon${SUFFIX}`;
+const LINUX_UNIT = join(homedir(), ".config", "systemd", "user", UNIT);
+const MACOS_PLIST = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
 
 function servicePath(): string {
   if (process.platform === "linux") return LINUX_UNIT;
@@ -92,7 +95,7 @@ export async function install(): Promise<string[]> {
     out.push("loaded; it starts at login");
   } else {
     await must(["systemctl", "--user", "daemon-reload"]);
-    await must(["systemctl", "--user", "enable", "--now", "ovc-daemon.service"]);
+    await must(["systemctl", "--user", "enable", "--now", UNIT]);
     out.push("enabled; it starts at login");
     // without linger the user manager only runs while someone is logged in
     const linger = await run(["loginctl", "enable-linger"]);
@@ -109,7 +112,7 @@ export async function uninstall(): Promise<string[]> {
   if (process.platform === "darwin") {
     await run(["launchctl", "bootout", `gui/${process.getuid!()}/${LABEL}`]);
   } else {
-    await run(["systemctl", "--user", "disable", "--now", "ovc-daemon.service"]);
+    await run(["systemctl", "--user", "disable", "--now", UNIT]);
     await run(["systemctl", "--user", "daemon-reload"]);
   }
   if (existsSync(path)) {
