@@ -25,7 +25,7 @@ The scripts download the latest release, check its checksum, install the file
 system driver ovc needs if it's missing, and put `ovc` on your `PATH`. Run the
 same command again to upgrade; a running daemon is restarted on the new version.
 
-| | Linux | macOS (untested) | Windows |
+| | Linux | macOS  | Windows |
 |---|---|---|---|
 | Needs | x64 or arm64, glibc 2.28+ (Ubuntu 20.04+, Debian 10+, RHEL 8+, Fedora) | macOS 15.4+ (26+ recommended) | Windows 10/11, x64 |
 | File system driver | libfuse 2 and `fusermount`; installed with apt or dnf after asking, otherwise install them yourself | [macFUSE](https://macfuse.github.io), installed with Homebrew if you have it; then enable it in System Settings > General > Login Items & Extensions | [WinFsp](https://winfsp.dev), installed with winget or its MSI (one permission prompt) |
