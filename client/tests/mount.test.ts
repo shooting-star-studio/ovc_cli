@@ -7,7 +7,7 @@ import Fuse from "@cocalc/fuse-native";
 import { BlobStore } from "../src/core/store.ts";
 import { Checkout } from "../src/core/checkout.ts";
 import { fuseOps } from "../src/channels/fuse.ts";
-import { DEFAULT_IGNORE, makeIgnore } from "../src/core/ignore.ts";
+import { DEFAULT_IGNORE, makeIgnore } from "@ovc/shared/core/ignore.ts";
 
 // Exercises the core and FUSE channel without a real mount (that needs /dev/fuse).
 

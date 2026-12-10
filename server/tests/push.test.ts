@@ -3,9 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../src/index.ts";
-import { hasObject, readCommit, readTree } from "../../client/src/storage/objects.ts";
-import { Repository } from "../../client/src/storage/repository.ts";
-import { collectReachableObjects, push } from "../../client/src/storage/sync.ts";
+import { hasObject, readCommit, readTree } from "@ovc/shared/storage/objects.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
+import { collectReachableObjects, push } from "@ovc/shared/storage/sync.ts";
 
 test("push: transfers missing Merkle objects and updates remote ref", async () => {
   const serverDir = await mkdtemp(join(tmpdir(), "ovc-server-"));

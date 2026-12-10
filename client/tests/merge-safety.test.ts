@@ -2,8 +2,8 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { abort, merge } from "../src/storage/operation.ts";
-import { Repository } from "../src/storage/repository.ts";
+import { abort, merge } from "@ovc/shared/storage/operation.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
 
 let repo: Repository;
 const put = (p: string, s: string) => Bun.write(join(repo.root, p), s);

@@ -19,7 +19,7 @@ import { promisify } from "util";
 import { isMainThread, parentPort, Worker, workerData } from "worker_threads";
 import type { Checkout, FileNode, Node } from "../core/checkout.ts";
 import { BlobStore } from "../core/store.ts";
-import { localBlobs } from "../storage/objects.ts";
+import { localBlobs } from "@ovc/shared/storage/objects.ts";
 
 // Windows channel: WinFsp (https://winfsp.dev) called through Koffi FFI. Translates WinFsp
 // callbacks into Checkout calls, like fuse.ts does for FUSE. Also holds the rest of the

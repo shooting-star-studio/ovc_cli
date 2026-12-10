@@ -1,0 +1,12 @@
+{
+  "name": "ovc-workspace",
+  "private": true,
+  "workspaces": ["shared", "client", "server"],
+  "trustedDependencies": [
+    "@cocalc/fuse-native",
+    "koffi"
+  ],
+  "patchedDependencies": {
+    "@cocalc/fuse-native@2.4.3": "patches/@cocalc%2Ffuse-native@2.4.3.patch"
+  }
+}

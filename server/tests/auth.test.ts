@@ -8,9 +8,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { S3Client } from "bun";
 import { MongoClient, ObjectId } from "mongodb";
-import { sha256 } from "../../client/src/core/hash.ts";
-import { Repository } from "../../client/src/storage/repository.ts";
-import { push } from "../../client/src/storage/sync.ts";
+import { sha256 } from "@ovc/shared/core/hash.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
+import { push } from "@ovc/shared/storage/sync.ts";
 import { Auth } from "../src/auth/service.ts";
 import { createServer } from "../src/index.ts";
 import { cloudProvider } from "../src/store/cloud.ts";
@@ -223,11 +223,11 @@ describe.skipIf(!MONGO)("auth", () => {
     process.env.OVC_TOKEN = t.token;
     try {
       const clone = await newRepo("x", "x"); // any repo to fetch into
-      const { fetchHistory, fetchBlobs } = await import("../../client/src/storage/sync.ts");
+      const { fetchHistory, fetchBlobs } = await import("@ovc/shared/storage/sync.ts");
       const head = await fetchHistory(clone, `${base}/alice/big`);
       expect(head).toBe((await work.headCommit())!);
-      const { fetchBlob } = await import("../../client/src/core/remote-client.ts");
-      const { readCommit, readTree } = await import("../../client/src/storage/objects.ts");
+      const { fetchBlob } = await import("@ovc/shared/core/remote-client.ts");
+      const { readCommit, readTree } = await import("@ovc/shared/storage/objects.ts");
       const entries = await readTree(clone.ovc, (await readCommit(clone.ovc, head)).treeHash);
       // the daemon's path: the repo prefix is kept and the token sent
       const blob = await fetchBlob(`${base}/alice/big`, entries[0]!.hash);
@@ -247,7 +247,7 @@ describe.skipIf(!MONGO)("auth", () => {
     expect((await pushAs(t.token, first, `${base}/alice/fresh`)).pushed).toBe(true);
     process.env.OVC_TOKEN = t.token;
     try {
-      const { fetchHistory } = await import("../../client/src/storage/sync.ts");
+      const { fetchHistory } = await import("@ovc/shared/storage/sync.ts");
       const d = await mkdtemp(join(tmpdir(), "ovc-fresh-"));
       tmp.push(d);
       expect(await fetchHistory(await Repository.init(d), `${base}/alice/fresh`)).toBe((await first.headCommit())!);

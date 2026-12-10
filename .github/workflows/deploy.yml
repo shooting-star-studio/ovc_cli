@@ -47,16 +47,22 @@ jobs:
       - uses: actions/setup-node@v4
         timeout-minutes: 3
         with: { node-version: "${{ env.NODE_VERSION }}" }
+      # one install at the repo root sets up the whole workspace (shared, client, server)
       - run: bun install --frozen-lockfile
         timeout-minutes: 5
+        working-directory: .
       - run: bun check
         timeout-minutes: 5
+      - name: bun check (shared)
+        run: bun check
+        timeout-minutes: 5
+        working-directory: shared
       - run: bun test
         timeout-minutes: 10
       # The daemon runs under Node, which is stricter than Bun about import cycles: load its modules there.
       - name: Daemon modules load under Node
         timeout-minutes: 2
-        run: node --input-type=module -e "await import('./src/core/ipc.ts'); await import('./src/core/remote-client.ts'); await import('./src/storage/sync.ts')"
+        run: node --input-type=module -e "await import('./src/core/ipc.ts'); await import('@ovc/shared/core/remote-client.ts'); await import('@ovc/shared/storage/sync.ts')"
 
   server:
     runs-on: ubuntu-24.04
@@ -95,12 +101,10 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         timeout-minutes: 3
         with: { bun-version: "${{ env.BUN_VERSION }}" }
-      # server/ imports client/src, so the client's dependencies must be there too
+      # one install at the repo root sets up the whole workspace; the mount tests also load client/src
       - run: bun install --frozen-lockfile
         timeout-minutes: 5
-      - run: bun install --frozen-lockfile
-        timeout-minutes: 5
-        working-directory: client
+        working-directory: .
       - run: bun test
         timeout-minutes: 10
 

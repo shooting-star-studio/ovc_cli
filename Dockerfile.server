@@ -1,18 +1,22 @@
-# ovc server (ovc-api) image. Build from the repo root (the server imports client/src):
+# ovc server (ovc-api) image. Build from the repo root (server/ imports the @ovc/shared workspace):
 #   docker build -f Dockerfile.server -t ovc-server .
-# Runtime npm dependencies: `mongodb` (cloud store) and `node-diff3`, which client/src
-# (merge) imports; server/package.json lists both, so only server/ needs an install.
+# The repo is a Bun workspace (root package.json: shared, client, server) with one bun.lock, so the install
+# needs every workspace's package.json. --production drops devDependencies; --omit=optional drops the client's
+# native addons (fuse-native, koffi's platform binaries), which the server never loads.
 ARG BUN_VERSION=1.4.5
 FROM oven/bun:${BUN_VERSION}-slim
 
 WORKDIR /app
 # Dependencies first, so source edits reuse the cached install layer.
-COPY server/package.json server/bun.lock ./server/
-RUN cd server && bun install --production --frozen-lockfile
-# client/src imports packages too (node-diff3), and resolution walks up from the importing
-# file: /app/client/src/... never looks in /app/server/node_modules, but it does reach this.
-RUN ln -s server/node_modules node_modules
-COPY client/src ./client/src
+COPY package.json bun.lock bunfig.toml ./
+COPY patches ./patches
+COPY shared/package.json ./shared/
+COPY client/package.json ./client/
+COPY server/package.json ./server/
+# bunfig.toml sets the hoisted linker: packages land in /app/node_modules, where both server/src and
+# shared/src find them, and node_modules/@ovc/shared links to /app/shared.
+RUN bun install --production --omit=optional --frozen-lockfile
+COPY shared/src ./shared/src
 COPY server/src ./server/src
 
 # OVC_STORE=fs (default) serves the repository in OVC_REPO_DIR; the chart sets
@@ -23,6 +27,6 @@ EXPOSE 3000
 
 # The image's `bun` user (uid 1000).
 USER bun
-# --no-install: a package missing from server/package.json fails at once instead of Bun
+# --no-install: a package missing from the lockfile fails at once instead of Bun
 # trying to download it at startup (the pod has no internet, so that hung with no log).
 CMD ["sh", "-c", "exec bun --no-install server/src/index.ts \"$OVC_REPO_DIR\""]

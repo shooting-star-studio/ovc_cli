@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { createServer } from "../src/index.ts";
 import { BlobStore } from "../../client/src/core/store.ts";
 import { Checkout } from "../../client/src/core/checkout.ts";
-import { flattenTree } from "../../client/src/core/merkle.ts";
-import { planUpdate } from "../../client/src/core/update.ts";
-import { Repository } from "../../client/src/storage/repository.ts";
-import { fetchBlobs, fetchHistory, push } from "../../client/src/storage/sync.ts";
-import { merge, rebase } from "../../client/src/storage/operation.ts";
-import { readCommit } from "../../client/src/storage/objects.ts";
+import { flattenTree } from "@ovc/shared/core/merkle.ts";
+import { planUpdate } from "@ovc/shared/core/update.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
+import { fetchBlobs, fetchHistory, push } from "@ovc/shared/storage/sync.ts";
+import { merge, rebase } from "@ovc/shared/storage/operation.ts";
+import { readCommit } from "@ovc/shared/storage/objects.ts";
 
 let dirs: string[] = [];
 let server: ReturnType<typeof createServer>;

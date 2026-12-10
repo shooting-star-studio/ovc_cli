@@ -2,11 +2,11 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, mkdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { diffTrees } from "../src/core/diff.ts";
-import { ignoredPath, makeIgnore } from "../src/core/ignore.ts";
-import { buildTree, listFiles } from "../src/core/merkle.ts";
-import { readCommit } from "../src/storage/objects.ts";
-import { Repository } from "../src/storage/repository.ts";
+import { diffTrees } from "@ovc/shared/core/diff.ts";
+import { ignoredPath, makeIgnore } from "@ovc/shared/core/ignore.ts";
+import { buildTree, listFiles } from "@ovc/shared/core/merkle.ts";
+import { readCommit } from "@ovc/shared/storage/objects.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
 
 let dir: string;
 const put = (p: string, s: string) => Bun.write(join(dir, p), s);

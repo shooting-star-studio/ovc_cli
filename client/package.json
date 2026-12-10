@@ -11,21 +11,14 @@
     "typecheck": "bun check"
   },
   "dependencies": {
-    "koffi": "^3.4.0",
-    "node-diff3": "3.1.2"
+    "@ovc/shared": "workspace:*",
+    "koffi": "^3.4.0"
   },
-  "trustedDependencies": [
-    "@cocalc/fuse-native",
-    "koffi"
-  ],
   "devDependencies": {
     "@types/bun": "^1.4.5",
     "@types/node": "22"
   },
   "optionalDependencies": {
     "@cocalc/fuse-native": "^2.4.3"
-  },
-  "patchedDependencies": {
-    "@cocalc/fuse-native@2.4.3": "patches/@cocalc%2Ffuse-native@2.4.3.patch"
   }
 }

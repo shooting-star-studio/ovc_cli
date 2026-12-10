@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../src/index.ts";
-import { Repository } from "../../client/src/storage/repository.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
 
 test("server API: init, status, commit, tree", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ovc-server-"));

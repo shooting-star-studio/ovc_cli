@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
-import { OVC_DIR } from "./ipc.ts";
+import { OVC_DIR } from "./paths.ts";
 
 /**
  * Access tokens for ovc servers, one per server origin, in <state dir>/credentials.json (mode 600).
@@ -8,8 +8,7 @@ import { OVC_DIR } from "./ipc.ts";
  * when it changes, so `ovc login` works for mounts that are already running.
  * OVC_TOKEN, when set, is used for every server instead.
  */
-// A function, not a constant: ipc.ts reaches this module through an import cycle (ipc -> channels/windows ->
-// storage -> here), and under Node OVC_DIR is not initialized yet while this module loads.
+// A function, not a constant: the path is worked out when it's used, not while modules are still loading.
 export const tokensPath = () => join(OVC_DIR, "credentials.json");
 
 type Entry = { token: string; username?: string; savedAt: string };

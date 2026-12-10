@@ -1,9 +1,9 @@
-import { computeLineDiff, diffTrees, findBlobHash, traceDiffTrees } from "../../client/src/core/diff.ts";
-import { isHash } from "../../client/src/core/hash.ts";
-import { flattenTree, type Entry, type TreeLoader } from "../../client/src/core/merkle.ts";
-import type { Commit } from "../../client/src/storage/objects.ts";
-import { Repository } from "../../client/src/storage/repository.ts";
-import { childPath } from "../../client/src/core/util.ts";
+import { computeLineDiff, diffTrees, findBlobHash, traceDiffTrees } from "@ovc/shared/core/diff.ts";
+import { isHash } from "@ovc/shared/core/hash.ts";
+import { flattenTree, type Entry, type TreeLoader } from "@ovc/shared/core/merkle.ts";
+import type { Commit } from "@ovc/shared/storage/objects.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
+import { childPath } from "@ovc/shared/core/util.ts";
 import { cloudConfigFromEnv, cloudProvider } from "./store/cloud.ts";
 import { fsProvider } from "./store/fs.ts";
 import {

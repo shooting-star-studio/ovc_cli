@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { hasObject, readCompressed, readRaw, writeAtomic, writeCompressed } from "../../../client/src/storage/objects.ts";
-import { Repository } from "../../../client/src/storage/repository.ts";
+import { hasObject, readCompressed, readRaw, writeAtomic, writeCompressed } from "@ovc/shared/storage/objects.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
 import { NotFound } from "./history.ts";
 import type { RepoStore, StoreProvider } from "./types.ts";
 

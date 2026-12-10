@@ -6,6 +6,7 @@
 //   libexec/node[.exe]        the Node that runs the daemon (fuse-native crashes under Bun)
 //   libexec/daemon.js         the daemon and its chunks, bundled for Node
 //   libexec/node_modules/     native addons, which can't be bundled: fuse-native (Linux, macOS), koffi (Windows)
+// The daemon's own sources, @ovc/shared included, are bundled into daemon.js.
 import { $ } from "bun";
 import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
@@ -36,11 +37,14 @@ const node = Bun.which("node");
 if (!node) throw new Error("node not found in PATH");
 cpSync(node, join(libexec, "node" + exe));
 
-// 4. Native addons and what they require at runtime
+// 4. Native addons and what they require at runtime. The repo is a Bun workspace with the hoisted linker
+// (bunfig.toml), so packages are in the repo root's node_modules; client/node_modules is checked first in
+// case one was installed there.
+const nodeModules = [join(root, "node_modules"), join(root, "..", "node_modules")];
 const modules = (names: string[]) => {
   for (const m of names) {
-    const src = join(root, "node_modules", m);
-    if (!existsSync(src)) throw new Error(`missing node_modules/${m}; run bun install first`);
+    const src = nodeModules.map((dir) => join(dir, m)).find((p) => existsSync(p));
+    if (!src) throw new Error(`missing node_modules/${m}; run bun install at the repo root first`);
     cpSync(src, join(libexec, "node_modules", m), { recursive: true, dereference: true });
   }
 };

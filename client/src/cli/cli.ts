@@ -4,15 +4,15 @@ import { cp, mkdir, rename, rm, truncate } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { daemonCommand, install, uninstall } from "./boot.ts";
-import { diffTrees, type Change } from "../core/diff.ts";
-import type { Conflict } from "../core/merge.ts";
-import { ignoredPath } from "../core/ignore.ts";
+import { diffTrees, type Change } from "@ovc/shared/core/diff.ts";
+import type { Conflict } from "@ovc/shared/core/merge.ts";
+import { ignoredPath } from "@ovc/shared/core/ignore.ts";
 import { FROM_SOURCE, OVC_DIR, overlayDir, RELEASE_DIR, repoDir, send, SOCK_PATH, type Response } from "../core/ipc.ts";
-import { fileMode, flattenTree, type Entry, type TreeLoader, type WorkFile } from "../core/merkle.ts";
-import type { TreeEntry } from "../core/remote-client.ts";
-import { removeToken, saveToken, serverKey, tokensPath } from "../core/auth-token.ts";
-import { childPath } from "../core/util.ts";
-import { formatPerson, readCommit, writeAtomic } from "../storage/objects.ts";
+import { fileMode, flattenTree, type Entry, type TreeLoader, type WorkFile } from "@ovc/shared/core/merkle.ts";
+import type { TreeEntry } from "@ovc/shared/core/remote-client.ts";
+import { removeToken, saveToken, serverKey, tokensPath } from "@ovc/shared/core/auth-token.ts";
+import { childPath } from "@ovc/shared/core/util.ts";
+import { formatPerson, readCommit, writeAtomic } from "@ovc/shared/storage/objects.ts";
 import {
   abort,
   checkoutSide,
@@ -27,9 +27,9 @@ import {
   skipRebase,
   type DryRun,
   type OpResult,
-} from "../storage/operation.ts";
-import { Repository } from "../storage/repository.ts";
-import { fetchBlobs, fetchHistory, push } from "../storage/sync.ts";
+} from "@ovc/shared/storage/operation.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
+import { fetchBlobs, fetchHistory, push } from "@ovc/shared/storage/sync.ts";
 
 const USAGE = `usage: ovc <command>
 

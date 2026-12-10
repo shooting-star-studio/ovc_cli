@@ -1,9 +1,9 @@
 import { createHash } from "crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "fs";
 import { join } from "path";
-import type { TreeEntry } from "./remote-client.ts";
+import type { TreeEntry } from "@ovc/shared/core/remote-client.ts";
 import type { BlobStore } from "./store.ts";
-import type { Update } from "./update.ts";
+import type { Update } from "@ovc/shared/core/update.ts";
 
 // Platform-independent filesystem state for one mount. Channels (FUSE, NFS,
 // WinFsp) translate OS requests into calls on Checkout.

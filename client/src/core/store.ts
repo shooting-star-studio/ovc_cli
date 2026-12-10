@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "fs";
 import { createHash } from "crypto";
 import { join } from "path";
-import { EMPTY_HASH } from "./hash.ts";
-import { fetchBlob } from "./remote-client.ts";
+import { EMPTY_HASH } from "@ovc/shared/core/hash.ts";
+import { fetchBlob } from "@ovc/shared/core/remote-client.ts";
 
 /** Reads a blob already committed locally, or null. Lets the cache skip the network for those. */
 export type LocalBlobs = (blobId: string) => Promise<Uint8Array | null>;

@@ -4,13 +4,13 @@ import { expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { flattenTree } from "../src/core/merkle.ts";
-import { readCommit } from "../src/storage/objects.ts";
+import { flattenTree } from "@ovc/shared/core/merkle.ts";
+import { readCommit } from "@ovc/shared/storage/objects.ts";
 import {
   abort, checkoutSide, continueRebase, dryRun, finishMerge, merge, readOperation, rebase, skipRebase, type OpResult,
-} from "../src/storage/operation.ts";
-import { Repository } from "../src/storage/repository.ts";
-import { hasAncestor } from "../src/storage/sync.ts";
+} from "@ovc/shared/storage/operation.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
+import { hasAncestor } from "@ovc/shared/storage/sync.ts";
 
 const SEEDS = Number(process.env.FUZZ_SEEDS ?? 40);
 const FIRST = Number(process.env.FUZZ_FIRST ?? 1);

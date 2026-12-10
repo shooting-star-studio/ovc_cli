@@ -1,8 +1,8 @@
 import { inflateRawSync } from "node:zlib";
 import { S3Client } from "bun";
 import { MongoClient, MongoServerError, type Collection, type Db } from "mongodb";
-import { isHash } from "../../../client/src/core/hash.ts";
-import type { Commit } from "../../../client/src/storage/objects.ts";
+import { isHash } from "@ovc/shared/core/hash.ts";
+import type { Commit } from "@ovc/shared/storage/objects.ts";
 import { MAX_OBJECT_BYTES } from "./history.ts";
 import type { RepoStore, StoreProvider } from "./types.ts";
 
