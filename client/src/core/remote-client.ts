@@ -18,3 +18,14 @@ export async function fetchBlob(remote: string, blobId: string): Promise<Buffer>
   if (!res.ok) throw httpFailure(`fetchBlob ${blobId}`, remote, res.status);
   return Buffer.from(await res.arrayBuffer());
 }
+
+/** The account and token behind `token`, as GET /auth/me reports them. */
+export type Me = { user: { username: string }; token?: { name: string; expiresAt: string | null } };
+
+/** Asks `origin`'s server who `token` belongs to: `ovc login` checks a token with this before saving it. */
+export async function whoami(origin: string, token: string): Promise<Me> {
+  const res = await fetch(`${origin}/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
+  if (res.status === 401) throw new Error("the server rejected this token (wrong, expired or revoked)");
+  if (!res.ok) throw new Error(`${origin}/auth/me failed: HTTP ${res.status}; is this an ovc server?`);
+  return (await res.json()) as Me;
+}
