@@ -1,6 +1,9 @@
 node_modules/
 *.log
 client/test/
+client/dist/
+windows-test/
+
+# local secrets
 .env
 .env.*
-!.env.example

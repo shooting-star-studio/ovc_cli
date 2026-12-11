@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "bin": {
-    "ovc": "./src/cli/cli.ts"
+    "ovc-dev": "./src/cli/cli.ts"
   },
   "scripts": {
     "ovc": "bun run src/cli/cli.ts",
@@ -24,5 +24,8 @@
   },
   "optionalDependencies": {
     "@cocalc/fuse-native": "^2.4.3"
+  },
+  "patchedDependencies": {
+    "@cocalc/fuse-native@2.4.3": "patches/@cocalc%2Ffuse-native@2.4.3.patch"
   }
 }

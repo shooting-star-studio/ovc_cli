@@ -1,4 +1,4 @@
-import { authHeaders } from "./auth.ts";
+import { authHeaders, httpFailure } from "./auth-token.ts";
 
 /** One file of a commit, as the CLI hands it to the daemon at clone time. */
 export interface TreeEntry {
@@ -8,11 +8,13 @@ export interface TreeEntry {
   blobId: string;
 }
 
-/** Fetches one blob by hash from the ovc server. */
+/**
+ * Fetches one blob by hash from the ovc server. `remote` is the repository URL, e.g.
+ * https://ovc-api.example/<owner>/<repo>: the path is appended, so the repository prefix is kept
+ * (`new URL("/api/…", remote)` used to drop it).
+ */
 export async function fetchBlob(remote: string, blobId: string): Promise<Buffer> {
-  // appended, not resolved: a hosted remote has a path (/<owner>/<repo>) that must be kept
-  const url = `${remote.replace(/\/+$/, "")}/api/objects/${blobId}`;
-  const res = await fetch(url, { headers: authHeaders(url) });
-  if (!res.ok) throw new Error(`fetchBlob failed for ${blobId}: ${res.status}`);
+  const res = await fetch(`${remote.replace(/\/+$/, "")}/api/objects/${blobId}`, { headers: authHeaders(remote) });
+  if (!res.ok) throw httpFailure(`fetchBlob ${blobId}`, remote, res.status);
   return Buffer.from(await res.arrayBuffer());
 }

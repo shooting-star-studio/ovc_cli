@@ -4,9 +4,9 @@ import { addTree, TREE_MODE, type Entry, type TreeLoader, type Trees } from "./m
 import { planUpdate } from "./update.ts";
 import { childPath } from "./util.ts";
 
-/** The part of a commit history walks need. `parents` is only stored for merge commits. */
-export type CommitNode = { parent: string | null; parents?: string[]; timestamp: number };
-export const parentsOf = (c: CommitNode): string[] => c.parents ?? (c.parent ? [c.parent] : []);
+/** The part of a commit history walks need: parents (first parent first) and the commit time. */
+export type CommitNode = { parents: string[]; commitDate: number };
+export const parentsOf = (c: CommitNode): string[] => c.parents;
 
 type LoadCommit = (hash: string) => Promise<CommitNode>;
 
@@ -46,7 +46,7 @@ export async function mergeBase(a: string, b: string, load: LoadCommit): Promise
   }
   if (best.length > 1) {
     console.warn(`warning: ${best.length} merge bases, using the newest; expect extra conflicts`);
-    const times = await Promise.all(best.map(async (h) => (await load(h)).timestamp));
+    const times = await Promise.all(best.map(async (h) => (await load(h)).commitDate));
     return best[times.indexOf(Math.max(...times))]!;
   }
   return best[0] ?? null;

@@ -3,13 +3,12 @@ import { mkdirSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "
 import { createHash } from "crypto";
 import { join } from "path";
 import type Fuse from "@cocalc/fuse-native";
-import { OVC_DIR, SOCK_PATH, PID_PATH, CACHE_DIR, repoDir } from "./core/ipc.ts";
+import { OVC_DIR, SOCK_PATH, PID_PATH, CACHE_DIR, overlappingMount, overlayDir, repoDir } from "./core/ipc.ts";
 import { localBlobs } from "./storage/objects.ts";
 import type { Request, Response } from "./core/ipc.ts";
 import type { TreeEntry } from "./core/remote-client.ts";
 import { BlobStore } from "./core/store.ts";
 import { Checkout } from "./core/checkout.ts";
-import { fetchBlobs, fetchHistory, push } from "./storage/sync.ts";
 import { mountNfs, type NfsMount } from "./channels/nfs/index.ts";
 import type { WinfspMount } from "./channels/windows.ts";
 
@@ -40,6 +39,9 @@ function hashOf(s: string): string {
 
 async function handleMount(remote: string, mountpoint: string, entries?: TreeEntry[]): Promise<Response> {
   if (mounts.has(mountpoint)) return { ok: false, error: `already mounted: ${mountpoint}` };
+  // checked before mkdirSync: creating a folder inside our own mount blocks the thread that would serve it
+  const overlap = overlappingMount(mountpoint, [...mounts.keys()]);
+  if (overlap) return { ok: false, error: `${mountpoint} overlaps the mount at ${overlap}; pick a folder outside it` };
   try {
     mkdirSync(mountpoint, { recursive: true });
   } catch (e) {
@@ -57,7 +59,7 @@ async function handleMount(remote: string, mountpoint: string, entries?: TreeEnt
   let checkout: Checkout;
   try {
     // restores the saved tree (and local edits) if this mountpoint was mounted before
-    checkout = new Checkout(store, join(CACHE_DIR, "overlay", hashOf(mountpoint)), mountpoint);
+    checkout = new Checkout(store, overlayDir(mountpoint), mountpoint);
   } catch (e) {
     return { ok: false, error: (e as Error).message };
   }
@@ -166,16 +168,12 @@ async function handle(req: Request): Promise<Response> {
       return handleUnmount(req.mountpoint);
     case "status":
       return { ok: true, mounts: [...mounts.values()].map(({ remote, mountpoint }) => ({ remote, mountpoint })) };
-    case "push":
-      return { ok: true, result: await push(req.ovc, req.commit, req.remote, req.branch) };
-    case "fetch":
-      return { ok: true, result: await fetchHistory(req.ovc, req.remote, req.branch) };
-    case "blobs":
-      return { ok: true, result: await fetchBlobs(req.ovc, req.remote, req.hashes) };
     case "shutdown":
       setTimeout(shutdown, 50); // after the reply is written
       return { ok: true };
   }
+  // an older daemon still running after an upgrade lands here for commands it doesn't know
+  return { ok: false, error: `daemon doesn't support '${(req as { cmd: string }).cmd}'; run ovc daemon restart` };
 }
 
 async function shutdown() {

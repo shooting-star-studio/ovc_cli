@@ -1,11 +1,17 @@
 /** Start the daemon at boot: a systemd user service on Linux, a LaunchAgent on macOS, a logon task on Windows. */
 import { mkdirSync, existsSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { installTask, uninstallTask } from "../channels/windows.ts";
+import { OVC_DIR } from "../core/ipc.ts";
 
 /** Argv that runs the daemon. Absolute node path: systemd and launchd start with a bare PATH. */
 export function daemonCommand(): string[] {
+  // A release (scripts/package.ts) ships its own Node and the bundled daemon in libexec/ next to the ovc binary.
+  const libexec = join(dirname(process.execPath), "libexec");
+  if (existsSync(join(libexec, "daemon.js"))) {
+    return [join(libexec, process.platform === "win32" ? "node.exe" : "node"), join(libexec, "daemon.js")];
+  }
   // the daemon runs under Node: fuse-native crashes under Bun (see README)
   const node = Bun.which("node");
   if (!node) throw new Error("node not found in PATH; the ovc daemon needs Node");
@@ -48,9 +54,9 @@ ${args}
     <false/>
   </dict>
   <key>StandardOutPath</key>
-  <string>${xml(join(homedir(), ".ovc", "daemon.log"))}</string>
+  <string>${xml(join(OVC_DIR, "daemon.log"))}</string>
   <key>StandardErrorPath</key>
-  <string>${xml(join(homedir(), ".ovc", "daemon.log"))}</string>
+  <string>${xml(join(OVC_DIR, "daemon.log"))}</string>
 </dict>
 </plist>
 `;
@@ -80,7 +86,7 @@ export async function install(): Promise<string[]> {
   await Bun.write(path, unitText(daemonCommand()));
   const out = [`wrote ${path}`];
   if (process.platform === "darwin") {
-    mkdirSync(join(homedir(), ".ovc"), { recursive: true });
+    mkdirSync(OVC_DIR, { recursive: true });
     await run(["launchctl", "bootout", `gui/${process.getuid!()}/${LABEL}`]); // ignore: may not be loaded
     await must(["launchctl", "bootstrap", `gui/${process.getuid!()}`, path]);
     out.push("loaded; it starts at login");

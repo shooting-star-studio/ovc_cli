@@ -174,8 +174,8 @@ async function scenario(seed: number) {
     expect(await hasAncestor(repo.ovc, tip, main)).toBe(true);
     expect(await Bun.file(join(repo.root, "keep")).text()).toBe("never touched\n");
     if (kind === "merge") expect(await hasAncestor(repo.ovc, tip, before.head)).toBe(true);
-    else for (let h: string | null = tip; h && h !== main; h = (await readCommit(repo.ovc, h)).parent) {
-      expect((await readCommit(repo.ovc, h)).parents).toBeUndefined();
+    else for (let h: string | null = tip; h && h !== main; h = (await readCommit(repo.ovc, h)).parents[0] ?? null) {
+      expect((await readCommit(repo.ovc, h)).parents).toHaveLength(1); // a rebase makes no merge commits
     }
     // switching branches afterwards works, whatever changed between files and directories
     await repo.checkout("main");

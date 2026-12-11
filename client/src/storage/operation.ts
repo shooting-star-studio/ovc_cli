@@ -4,7 +4,19 @@ import { sha256 } from "../core/hash.ts";
 import type { Trees } from "../core/merkle.ts";
 import type { Update } from "../core/update.ts";
 import { mergeBase, mergeTrees, parentsOf, type Conflict, type MergeIO } from "../core/merge.ts";
-import { hasObject, readBlob, readCommit, writeAtomic, writeBlob, writeCommit, writeTree, type Commit } from "./objects.ts";
+import { computeFileChanges } from "./changes.ts";
+import {
+  hasObject,
+  readBlob,
+  readCommit,
+  writeAtomic,
+  writeBlob,
+  writeCommit,
+  writeTree,
+  type ChangesetV2,
+  type Commit,
+  type Person,
+} from "./objects.ts";
 import type { Repository } from "./repository.ts";
 import { fetchBlobs, hasAncestor } from "./sync.ts";
 
@@ -32,10 +44,6 @@ export type Operation = {
   squash?: boolean; // `todo` and `current` hold the one commit that stands for the whole range
 };
 
-/** How blobs reach the object store. The CLI points it at the daemon; tests and library use call the server. */
-let downloadBlobs = (ovc: string, url: string, hashes: string[]): Promise<unknown> => fetchBlobs(ovc, url, hashes);
-export const setBlobDownloader = (f: typeof downloadBlobs) => void (downloadBlobs = f);
-
 const opPath = (repo: Repository) => join(repo.ovc, "OPERATION.json");
 
 export async function readOperation(repo: Repository): Promise<Operation | null> {
@@ -46,6 +54,35 @@ export const saveOperation = (repo: Repository, op: Operation) => writeAtomic(op
 export const clearOperation = (repo: Repository) => rm(opPath(repo), { force: true });
 
 const treeOf = async (repo: Repository, commit: string) => (await readCommit(repo.ovc, commit)).treeHash;
+
+/**
+ * Writes a v2 changeset. `fileChanges` are against the first parent, as the server checks them.
+ * A replayed commit passes its original author and authorDate; the committer is always whoever runs this.
+ */
+async function writeChangeset(
+  repo: Repository,
+  c: { treeHash: string; parents: string[]; message: string; author?: Person; authorDate?: number },
+): Promise<string> {
+  const now = Date.now();
+  const parentTree = c.parents[0] ? await treeOf(repo, c.parents[0]) : null;
+  const commit: ChangesetV2 = {
+    type: "changeset",
+    version: 2,
+    treeHash: c.treeHash,
+    parents: c.parents,
+    author: c.author ?? (await repo.author()),
+    authorDate: c.authorDate ?? now,
+    committer: await repo.committer(),
+    commitDate: now,
+    message: c.message,
+    fileChanges: await computeFileChanges(parentTree, c.treeHash, repo.loader()),
+  };
+  return writeCommit(repo.ovc, commit);
+}
+
+/** `c` replayed onto `parent` with `treeHash`: same author, date and message, new committer. */
+const replayCommit = (repo: Repository, c: Commit, parent: string, treeHash: string) =>
+  writeChangeset(repo, { treeHash, parents: [parent], message: c.message, author: c.author, authorDate: c.authorDate });
 const short = (h: string) => h.slice(0, 7);
 
 /**
@@ -63,7 +100,7 @@ async function mergeIO(
     readBlob: async (h) => {
       const held = memory?.blobs.get(h);
       if (held) return held;
-      if (url && !(await hasObject(repo.ovc, h))) await downloadBlobs(repo.ovc, url, [h]);
+      if (url && !(await hasObject(repo.ovc, h))) await fetchBlobs(repo, url, [h]);
       return readBlob(repo.ovc, h);
     },
     writeBlob: async (bytes) => {
@@ -77,7 +114,7 @@ async function mergeIO(
 
 async function fetcher(repo: Repository, remote: string | null) {
   const url = remote ? await repo.getRemote(remote) : null;
-  return url ? (hashes: string[]) => downloadBlobs(repo.ovc, url, hashes) : undefined;
+  return url ? (hashes: string[]) => fetchBlobs(repo, url, hashes) : undefined;
 }
 
 /**
@@ -170,16 +207,11 @@ export async function merge(
 
 /** Records the merge commit for `op` and ends the merge. `ovc commit` calls it after conflicts. */
 export async function writeMergeCommit(repo: Repository, op: Operation, treeHash: string, message?: string): Promise<string> {
-  const commit: Commit = {
-    type: "commit",
+  const hash = await writeChangeset(repo, {
     treeHash,
-    parent: op.origHead,
     parents: [op.origHead, op.theirs!],
     message: message?.trim() || op.message!,
-    author: await repo.author(),
-    timestamp: Date.now(),
-  };
-  const hash = await writeCommit(repo.ovc, commit);
+  });
   await repo.moveHead(hash);
   await clearOperation(repo);
   return hash;
@@ -206,7 +238,7 @@ async function planRebase(
     const c = await readCommit(repo.ovc, h);
     if (parentsOf(c).length > 1) throw new Error(`cannot rebase: ${short(h)} is a merge commit`);
     todo.unshift(h);
-    h = c.parent;
+    h = c.parents[0] ?? null;
   }
   if (contains && todo.length < 2) return { status: "up-to-date" };
   return { status: "replay", base, todo };
@@ -244,13 +276,10 @@ export async function rebase(
     // one commit holding the whole range, so replaying it is a single three-way merge
     const messages = await Promise.all(todo.map(async (h) => (await readCommit(repo.ovc, h)).message));
     todo = [
-      await writeCommit(repo.ovc, {
-        type: "commit",
+      await writeChangeset(repo, {
         treeHash: await treeOf(repo, head),
-        parent: plan.base,
+        parents: [plan.base],
         message: opts.message?.trim() || messages.join("\n\n"),
-        author: await repo.author(),
-        timestamp: Date.now(),
       }),
     ];
   }
@@ -278,7 +307,7 @@ async function replay(repo: Repository, op: Operation, skipped: string[]): Promi
     const c = await readCommit(repo.ovc, ci);
     const ours = await treeOf(repo, op.head!);
     // the base is the replayed commit's parent: this applies exactly that commit's change
-    const base = c.parent ? await treeOf(repo, c.parent) : null;
+    const base = c.parents[0] ? await treeOf(repo, c.parents[0]) : null;
     const labels = { ours: op.upstream!, theirs: `${short(ci)} ${c.message.split("\n")[0]}` };
     const r = await mergeTrees(base, ours, c.treeHash, io, labels);
     await storeTrees(repo, r.trees);
@@ -292,7 +321,7 @@ async function replay(repo: Repository, op: Operation, skipped: string[]): Promi
       return { status: "conflict", conflicts: r.conflicts, current: ci };
     }
     if (r.tree === ours) skipped.push(ci); // already upstream
-    else op.head = await writeCommit(repo.ovc, { ...c, parents: undefined, parent: op.head!, treeHash: r.tree });
+    else op.head = await replayCommit(repo, c, op.head!, r.tree);
   }
 
   op.current = null;
@@ -386,7 +415,7 @@ export async function continueRebase(repo: Repository): Promise<OpResult> {
     const c = await readCommit(repo.ovc, op.current);
     if (tree === (await treeOf(repo, op.head!))) skipped.push(op.current);
     else {
-      op.head = await writeCommit(repo.ovc, { ...c, parents: undefined, parent: op.head!, treeHash: tree });
+      op.head = await replayCommit(repo, c, op.head!, tree);
       await repo.moveHead(op.head);
     }
   }
@@ -472,7 +501,7 @@ export async function dryRun(
       steps = [];
       for (const h of plan.todo) {
         const c = await readCommit(repo.ovc, h);
-        steps.push({ base: c.parent ? await treeOf(repo, c.parent) : null, theirs: c.treeHash, commit: h });
+        steps.push({ base: c.parents[0] ? await treeOf(repo, c.parents[0]) : null, theirs: c.treeHash, commit: h });
       }
     }
   }

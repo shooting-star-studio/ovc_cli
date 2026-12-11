@@ -9,7 +9,7 @@ import { EXEC_MODE, FILE_MODE, flattenTree, treeFromPaths, type Entry } from "..
 function graph(edges: Record<string, string[]>) {
   const nodes = new Map<string, CommitNode>();
   Object.entries(edges).forEach(([h, ps], i) =>
-    nodes.set(h, { parent: ps[0] ?? null, parents: ps.length > 1 ? ps : undefined, timestamp: i }),
+    nodes.set(h, { parents: ps, commitDate: i }),
   );
   return async (h: string) => nodes.get(h)!;
 }

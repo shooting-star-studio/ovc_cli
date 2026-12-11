@@ -164,8 +164,8 @@ test("rebase: clean replay keeps author, message and timestamp; the branch moves
   expect(log.map(([, c]) => c.message)).toEqual(["feature second", "feature edit", "main edit", "base"]);
   expect(log[2]![0]).toBe(main);
   for (const i of [0, 1]) {
-    expect(log[i]![1].author).toBe(orig[i]!.author);
-    expect(log[i]![1].timestamp).toBe(orig[i]!.timestamp);
+    expect(log[i]![1].author).toEqual(orig[i]!.author);
+    expect(log[i]![1].authorDate).toBe(orig[i]!.authorDate);
   }
   expect(await read("a.txt")).toBe("ONE\n2\n3\n4\nFIVE\n");
   await clean();
@@ -392,7 +392,7 @@ test("squash: several commits become one, with joined messages or -m", async () 
     await commit("second", { "d.txt": "d" });
     expect((await rebase(repo, "main", { squash: true, message })).status).toBe("done");
     const c = await readCommit(repo.ovc, (await repo.headCommit())!);
-    expect(c.parent).toBe(main);
+    expect(c.parents).toEqual([main]);
     expect(c.message).toBe(message ?? "feature edit\n\nsecond");
     expect([await read("c.txt"), await read("d.txt"), await read("a.txt")]).toEqual(["c", "d", "ONE\n2\n3\n4\n5\n"]);
     await clean();
@@ -408,7 +408,7 @@ test("squash: also combines commits when the upstream is already in HEAD", async
   await commit("three", { f: "3" });
   expect((await rebase(repo, "start", { squash: true })).status).toBe("done");
   expect(await messages()).toEqual(["two\n\nthree", "base"]);
-  expect((await readCommit(repo.ovc, (await repo.headCommit())!)).parent).toBe(base);
+  expect((await readCommit(repo.ovc, (await repo.headCommit())!)).parents).toEqual([base]);
   expect((await rebase(repo, "start", { squash: true })).status).toBe("up-to-date"); // one commit left
 });
 

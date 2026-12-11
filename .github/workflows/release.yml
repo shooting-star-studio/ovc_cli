@@ -1,0 +1,146 @@
+# Release: Releases > Draft a new release > create a tag like v0.1.0 > untick "Set as the latest release"
+# (tick "Set as a pre-release" for betas) > Publish release.
+#   check tag -> build (5 targets, in parallel) -> attach the files -> copy them to SILO -> mark the release latest
+# SILO is the public bucket ovc-releases on the VPS MinIO, served as https://ovc.shootingstarslab.tech/install.sh,
+# /install.ps1 and /releases/<tag>/... (deploy/scripts/publish-release.sh; one-time setup: docs/ci-cd.md).
+# Unticking "latest" keeps install.sh/install.ps1 on the previous release while this one has no files yet.
+# If a build fails, the release stays without files and not latest: fix and re-run the failed jobs, or delete
+# the release and its tag. Actions > release > Run workflow builds without touching any release (dry run).
+# Unsigned binaries; signing steps are marked TODO.
+name: release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch: # dry run: builds and uploads the archives as run artifacts only
+    inputs:
+      version:
+        description: Version to stamp into the build
+        default: 0.0.0-dev
+
+permissions:
+  contents: read
+
+env:
+  BUN_VERSION: "1.4.5"
+  NODE_VERSION: "22.23.4" # the Node shipped in libexec/ to run the daemon
+  VERSION: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.version }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Tag is a version
+        run: |
+          [[ "${VERSION#v}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "::error::'$VERSION' isn't a version like v0.1.0 or v0.2.0-beta.1"; exit 1; }
+
+  build:
+    needs: check
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { target: linux-x64, runner: ubuntu-24.04, container: "almalinux:8" }
+          - { target: linux-arm64, runner: ubuntu-24.04-arm, container: "almalinux:8" }
+          - { target: darwin-arm64, runner: macos-15 }
+          - { target: darwin-x64, runner: macos-15-intel }
+          - { target: windows-x64, runner: windows-2025 }
+    runs-on: ${{ matrix.runner }}
+    # AlmaLinux 8 has glibc 2.28, so the Linux binaries run on distros back to ~2018
+    container: ${{ matrix.container }}
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - name: Build tools (Linux container)
+        if: matrix.container
+        working-directory: /
+        # python3.11: AlmaLinux 8's default python3 is 3.6, too old for node-gyp
+        run: |
+          dnf install -y git tar gzip unzip xz gcc gcc-c++ make python3.11 pkgconf-pkg-config fuse-devel fuse fuse-libs
+          echo "PYTHON=/usr/bin/python3.11" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with: { bun-version: "${{ env.BUN_VERSION }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "${{ env.NODE_VERSION }}" }
+      - name: macFUSE headers (macOS)
+        if: runner.os == 'macOS'
+        run: brew install --cask macfuse
+
+      - name: Install (builds fuse-native against libfuse 2 / macFUSE)
+        run: |
+          bun install --frozen-lockfile
+          # fuse-native is an optional dependency, so bun drops it quietly when its build fails: check it's there
+          ${{ runner.os != 'Windows' && 'test -f node_modules/@cocalc/fuse-native/build/Release/fuse.node' || 'echo no fuse-native on Windows' }}
+
+      # Builds dist/ovc-<target>/ and its archive. On macOS it also ad-hoc signs (see the script).
+      # TODO(signing, macOS): Developer ID + notarytool. TODO(signing, Windows): Azure Artifact Signing.
+      - name: Package
+        run: bun scripts/package.ts "${VERSION#v}"
+        shell: bash
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ovc-${{ matrix.target }}
+          path: |
+            client/dist/ovc-${{ matrix.target }}.*
+          if-no-files-found: error
+
+  attach:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Checksums
+        run: |
+          cp client/installation/install.sh client/installation/install.ps1 dist/
+          cd dist && cat *.sha256 > SHA256SUMS && rm -f *.sha256 && ls -la
+      - name: Attach the files to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$VERSION" --repo "$GITHUB_REPOSITORY" --clobber \
+            dist/*.tar.gz dist/*.zip dist/SHA256SUMS dist/install.sh dist/install.ps1
+      - name: SSH key
+        env:
+          VPS_SSH_KEY: ${{ secrets.REGISTRY_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.REGISTRY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+      # Copies the same files to SILO. A pre-release only moves `beta`; a release also moves `latest`
+      # and replaces /install.sh and /install.ps1.
+      - name: Copy the files to SILO
+        timeout-minutes: 15
+        env:
+          VPS_HOST: ${{ secrets.REGISTRY_HOST }}
+          VPS_USER: ${{ secrets.REGISTRY_USER }}
+          VPS_PORT: ${{ vars.REGISTRY_PORT || '22' }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: deploy/scripts/publish-release.sh "$VERSION" dist $([ "$PRERELEASE" = true ] && echo --prerelease)
+      - name: Public check
+        timeout-minutes: 2
+        env:
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          base=https://ovc.shootingstarslab.tech
+          curl -fsS --max-time 20 --retry 3 --retry-all-errors "$base/releases/$VERSION/SHA256SUMS"
+          if [ "$PRERELEASE" != true ]; then
+            [ "$(curl -fsS --max-time 20 --retry 3 --retry-all-errors "$base/releases/latest" | tr -d '[:space:]')" = "$VERSION" ]
+            curl -fsS --max-time 20 --retry 3 --retry-all-errors "$base/install.sh" | cmp - dist/install.sh
+          fi
+      - name: Mark the release latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PRERELEASE: ${{ github.event.release.prerelease }}
+        run: |
+          # pre-releases can't be latest; plain installs keep skipping them
+          [ "$PRERELEASE" = true ] || gh release edit "$VERSION" --repo "$GITHUB_REPOSITORY" --latest

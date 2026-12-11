@@ -1,18 +1,18 @@
 #!/usr/bin/env bun
 import { existsSync, realpathSync } from "node:fs";
-import { rm, truncate } from "node:fs/promises";
+import { cp, mkdir, rename, rm, truncate } from "node:fs/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { daemonCommand, install, uninstall } from "./boot.ts";
 import { diffTrees, type Change } from "../core/diff.ts";
 import type { Conflict } from "../core/merge.ts";
 import { ignoredPath } from "../core/ignore.ts";
-import { saveToken } from "../core/auth.ts";
-import { repoDir, send, SOCK_PATH, type Request, type Response } from "../core/ipc.ts";
+import { FROM_SOURCE, OVC_DIR, overlayDir, RELEASE_DIR, repoDir, send, SOCK_PATH, type Response } from "../core/ipc.ts";
 import { fileMode, flattenTree, type Entry, type TreeLoader, type WorkFile } from "../core/merkle.ts";
 import type { TreeEntry } from "../core/remote-client.ts";
+import { removeToken, saveToken, serverKey, tokensPath } from "../core/auth-token.ts";
 import { childPath } from "../core/util.ts";
-import { readCommit, writeAtomic } from "../storage/objects.ts";
+import { formatPerson, readCommit, writeAtomic } from "../storage/objects.ts";
 import {
   abort,
   checkoutSide,
@@ -24,18 +24,22 @@ import {
   NEEDS_ADD,
   readOperation,
   rebase,
-  setBlobDownloader,
   skipRebase,
   type DryRun,
   type OpResult,
 } from "../storage/operation.ts";
 import { Repository } from "../storage/repository.ts";
-import { fetchHistory, type push } from "../storage/sync.ts";
+import { fetchBlobs, fetchHistory, push } from "../storage/sync.ts";
 
 const USAGE = `usage: ovc <command>
 
+accounts (create the token on the server's web page, Settings -> Access tokens):
+  login <server-url>       save an access token for a server (pasted, or from OVC_TOKEN)
+  logout <server-url>      forget the saved token
+
 mounts (a lazily downloaded working copy of a server repository):
-  clone <url> <mountpoint> mount the server's main branch; files download when first opened
+  clone <url> [<mountpoint>] mount the server's main branch (default ./<repo>); files
+                           download when first opened
   rm <mountpoint>          unmount; local edits and history stay for the next clone
   daemon [status|stop|restart|install|uninstall]
                            control the background daemon that serves the mounts;
@@ -51,9 +55,8 @@ version control (inside a mount, or in a plain folder after ovc init):
   tree [<rev>]             visualize the Merkle tree of working directory or a commit
   branch [<name>]          list branches or create a new branch
   checkout [-b] <target>   switch to a branch or restore a commit (plain folders only)
+  config <key> [<value>]   read or set user.name / user.email (author of new commits)
   remote add <name> <url>  add a remote repository server
-  login <server-url> <token>
-                           save your access token for a hosted server (asked for by push/pull)
   push [<remote>] [<branch>] push commits and Merkle objects to remote
   pull [--rebase] [<remote>] [<branch>]
                            fetch new commits; when both sides have new commits, merge them
@@ -134,17 +137,6 @@ async function ensureDaemon() {
   throw new Error("daemon did not start in time");
 }
 
-/** Runs a server request through the daemon, starting it if needed. */
-async function viaDaemon<T>(req: Request): Promise<T> {
-  await ensureDaemon();
-  const res = await send(req);
-  if (!res.ok) throw new Error(res.error);
-  return res.result as T;
-}
-
-// merge/rebase download conflicting blobs on demand; send those through the daemon too
-setBlobDownloader((ovc, remote, hashes) => viaDaemon({ cmd: "blobs", ovc, remote, hashes }));
-
 function report(res: Response): number {
   if (!res.ok) {
     console.error("error:", res.error);
@@ -208,6 +200,66 @@ async function openRepo(cwd: string): Promise<Repository> {
   return mountpoint ? mountRepo(mountpoint) : Repository.find(cwd);
 }
 
+/**
+ * Turns the plain folder `repo` into a mount of `remote` at the same path. Its `.ovc` moves to the
+ * state folder, where a mount keeps its metadata, and the daemon mounts HEAD's files over the folder,
+ * reading committed content from the local object store. Only a clean folder is mounted: the mount
+ * hides what is on disk, so changes that aren't committed would seem to vanish. Nothing on disk is
+ * deleted; `ovc rm` shows the folder's own files again.
+ */
+async function mountInPlace(repo: Repository, remote: string): Promise<number> {
+  const mountpoint = canonical(repo.root);
+  const notMounted = (why: string) => {
+    console.log(`Not mounted: ${why}`);
+    return 0; // the remote was added; push and pull work in a plain folder too
+  };
+  if (process.platform === "win32") return notMounted("WinFsp can only mount on an empty folder; use ovc clone <url> <folder>");
+  const { staged, unstaged, untracked } = await repo.statusDetailed();
+  if (staged.length || unstaged.length || untracked.length) {
+    return notMounted("commit or remove your changes first (see ovc status), then run ovc remote add again");
+  }
+  const ovc = repoDir(mountpoint);
+  // a mount here that was removed (ovc rm, or a clone into this path) left its history and local
+  // edits behind; this folder's own .ovc wins, and the old state is kept aside, not deleted
+  const overlay = overlayDir(mountpoint);
+  const stale = [ovc, overlay].filter((d) => existsSync(d));
+  if (stale.length) {
+    const suffix = `.replaced-${Date.now()}`;
+    for (const d of stale) await rename(d, d + suffix);
+    console.log(`Moved aside the state of an earlier mount at ${mountpoint}: ${stale.map((d) => d + suffix).join(", ")}`);
+  }
+
+  const entries: TreeEntry[] = [];
+  const head = await repo.headTree();
+  for (const [path, e] of head ? await flattenTree(head, repo.loader()) : []) {
+    if (e.type === "blob") entries.push({ path, size: e.size, mode: e.mode, blobId: e.hash });
+  }
+  await ensureDaemon();
+  await mkdir(dirname(ovc), { recursive: true });
+  await moveDir(repo.ovc, ovc);
+  const res = await send({ cmd: "mount", remote, mountpoint, entries }).catch((e) => ({ ok: false, error: String(e) }) as const);
+  if (!res.ok) {
+    await moveDir(ovc, repo.ovc); // back to a plain folder, as before
+    return notMounted(res.error);
+  }
+  // the index held disk mtimes; a mount has none, so rebuild it from HEAD
+  await mountRepo(mountpoint).resetIndexToTree(head);
+  console.log(`Mounted ${remote} at ${mountpoint}`);
+  console.log(`Your shell still shows the folder underneath; run: cd ${JSON.stringify(mountpoint)}`);
+  return 0;
+}
+
+/** rename, or copy then delete when `from` and `to` are on different disks. */
+async function moveDir(from: string, to: string) {
+  try {
+    await rename(from, to);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EXDEV") throw e;
+    await cp(from, to, { recursive: true });
+    await rm(from, { recursive: true, force: true });
+  }
+}
+
 /** After new commits in a mount, the daemon can drop its copies of committed files. */
 async function dropOverlays(repo: Repository, cwd: string) {
   const mountpoint = await mountOf(cwd);
@@ -225,8 +277,40 @@ async function finishOp(res: OpResult, kind: "merge" | "rebase", repo: Repositor
 type Command = (args: string[], cwd: string) => Promise<number>;
 
 const commands: Record<string, Command> = {
+  async login([url]) {
+    if (!url) throw new Error("usage: ovc login <server-url>   e.g. ovc login https://ovc-api.example.com");
+    const origin = serverKey(url);
+    let token = process.env.OVC_TOKEN?.trim();
+    if (!token) {
+      if (process.stdin.isTTY) process.stdout.write(`Access token for ${origin}: `);
+      for await (const line of console) {
+        token = line.trim();
+        break;
+      }
+    }
+    if (!token) throw new Error("no token given");
+    const res = await fetch(`${origin}/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
+    if (res.status === 401) throw new Error("the server rejected this token (wrong, expired or revoked)");
+    if (!res.ok) throw new Error(`${origin}/auth/me failed: HTTP ${res.status}; is this an ovc server?`);
+    const me = (await res.json()) as { user: { username: string }; token?: { name: string; expiresAt: string | null } };
+    saveToken(origin, token, me.user.username);
+    const exp = me.token?.expiresAt ? `, expires ${new Date(me.token.expiresAt).toISOString().slice(0, 10)}` : "";
+    console.log(`Logged in to ${origin} as ${me.user.username} (token "${me.token?.name ?? "?"}"${exp})`);
+    console.log(`Token saved in ${tokensPath()}`);
+    return 0;
+  },
+
+  async logout([url]) {
+    if (!url) throw new Error("usage: ovc logout <server-url>");
+    console.log(removeToken(url) ? `Removed the token for ${serverKey(url)}` : `No token saved for ${serverKey(url)}`);
+    return 0;
+  },
+
   async clone([url, target], cwd) {
-    if (!url || !target) throw new Error("usage: ovc clone <url> <mountpoint>");
+    if (!url) throw new Error("usage: ovc clone <url> [<mountpoint>]");
+    // like git: default to a folder named after the repository (the URL's last segment)
+    target ??= decodeURIComponent(new URL(url).pathname.split("/").filter(Boolean).pop() ?? "");
+    if (!target || target === "." || target === "..") throw new Error("usage: ovc clone <url> <mountpoint>");
     const mountpoint = canonical(resolve(cwd, target));
     const ovc = repoDir(mountpoint);
     let repo: Repository;
@@ -239,7 +323,7 @@ const commands: Record<string, Command> = {
       repo = await Repository.init(mountpoint, ovc);
       try {
         await repo.setRemote("origin", url);
-        const commit = await fetchHistory(ovc, url, "main");
+        const commit = await fetchHistory(repo, url, "main");
         await writeAtomic(repo.branchPath("main"), commit + "\n");
         await repo.resetIndexToTree((await readCommit(ovc, commit)).treeHash);
       } catch (e) {
@@ -292,7 +376,7 @@ const commands: Record<string, Command> = {
     }
     const code = report(await send({ cmd: "shutdown" }));
     if (sub === "stop") return code;
-    // the new daemon remounts what the old one had, from ~/.ovc/mounts.json
+    // the new daemon remounts what the old one had, from mounts.json in the state folder
     for (let i = 0; i < 50 && (await socketExists()); i++) await new Promise((r) => setTimeout(r, 100));
     await ensureDaemon();
     return 0;
@@ -367,8 +451,10 @@ const commands: Record<string, Command> = {
     let any = false;
     for await (const [hash, c] of repo.log()) {
       any = true;
-      const merge = c.parents ? `Merge: ${c.parents.map((p) => p.slice(0, 7)).join(" ")}\n` : "";
-      console.log(`commit ${hash}\n${merge}Author: ${c.author}\nDate:   ${new Date(c.timestamp).toISOString()}\n\n    ${c.message}\n`);
+      const merge = c.parents.length > 1 ? `Merge:  ${c.parents.map((p) => p.slice(0, 7)).join(" ")}\n` : "";
+      console.log(
+        `commit ${hash}\n${merge}Author: ${formatPerson(c.author)}\nDate:   ${new Date(c.authorDate).toISOString()}\n\n    ${c.message}\n`,
+      );
     }
     if (!any) console.log("no commits yet");
     return 0;
@@ -478,19 +564,26 @@ const commands: Record<string, Command> = {
     return 0;
   },
 
-  async login([url, token]) {
-    if (!url || !token) throw new Error("usage: ovc login <server-url> <token>");
-    saveToken(url, token);
-    console.log(`Saved token for ${new URL(url).origin}`);
+  async config([key, value], cwd) {
+    if (key !== "user.name" && key !== "user.email") throw new Error("usage: ovc config user.name|user.email [<value>]");
+    const repo = await openRepo(cwd);
+    if (value === undefined) {
+      const v = await repo.getConfig(key);
+      if (v === null) return 1;
+      console.log(v);
+    } else await repo.setConfig(key, value);
     return 0;
   },
 
   async remote([sub, name, url], cwd) {
-    const repo = await openRepo(cwd);
     if (sub !== "add" || !name || !url) throw new Error("usage: ovc remote add <name> <url>");
+    const inMount = await mountOf(cwd);
+    const repo = inMount ? mountRepo(inMount) : await Repository.find(cwd);
     await repo.setRemote(name, url);
     console.log(`Added remote '${name}': ${url}`);
-    return 0;
+    // a plain folder's origin turns it into a mount, as if it had been cloned there
+    if (inMount || name !== "origin") return 0;
+    return mountInPlace(repo, url);
   },
 
   async pull(args, cwd) {
@@ -500,9 +593,8 @@ const commands: Record<string, Command> = {
     const remoteUrl = await repo.getRemote(remoteName);
     if (!remoteUrl) throw new Error(`fatal: no remote '${remoteName}' (run 'ovc remote add <name> <url>')`);
     const branch = branchName || (await repo.currentBranch()) || "main";
-    const { ovc } = repo;
-    const target = await viaDaemon<string>({ cmd: "fetch", ovc, remote: remoteUrl, branch });
-    const res = await repo.pullTo(target, (hashes) => viaDaemon({ cmd: "blobs", ovc, remote: remoteUrl, hashes }));
+    const target = await fetchHistory(repo, remoteUrl, branch);
+    const res = await repo.pullTo(target, (hashes) => fetchBlobs(repo, remoteUrl, hashes));
     if (res.status === "up-to-date") console.log("Already up to date.");
     else if (res.status === "ahead") console.log("Your branch is ahead of the remote; nothing to pull.");
     if (res.status === "diverged") {
@@ -576,7 +668,7 @@ const commands: Record<string, Command> = {
     }
     const branch = branchName || (await repo.currentBranch()) || "main";
     console.log(`Pushing to ${remoteUrl} (${branch})...`);
-    const res = await viaDaemon<Awaited<ReturnType<typeof push>>>({ cmd: "push", ovc: repo.ovc, commit: await repo.headCommit(), remote: remoteUrl, branch });
+    const res = await push(repo, remoteUrl, branch);
     if (!res.pushed) {
       console.log(res.message);
     } else {
@@ -588,6 +680,9 @@ const commands: Record<string, Command> = {
   },
 };
 
+// replaced at release build time: bun build --define OVC_VERSION='"1.2.0"'
+declare const OVC_VERSION: string | undefined;
+const VERSION = typeof OVC_VERSION === "string" ? OVC_VERSION : "dev";
 const describeConflict = (c: Conflict) =>
   `${c.kind}:   ${c.path}${c.others ? ` (see ${c.others.join(", ")})` : ""}`;
 
@@ -625,6 +720,21 @@ function reportOp(res: OpResult, kind: "merge" | "rebase"): number {
 
 export async function main(argv: string[], cwd = process.cwd()): Promise<number> {
   const [cmd, ...rest] = argv;
+  if (cmd === "--version" || cmd === "-v" || cmd === "version") {
+    console.log(`ovc ${VERSION}`);
+    return 0;
+  }
+  // From source, state moved from ~/.ovc to ~/.ovc-dev. Say so until ~/.ovc-dev exists, but don't move anything:
+  // ~/.ovc may belong to an installed release, which can't be told apart from earlier dev state.
+  if (FROM_SOURCE && !process.env.OVC_HOME && !existsSync(OVC_DIR) && existsSync(RELEASE_DIR)) {
+    console.error(
+      `note: ovc-dev (running from source) now keeps its state in ${OVC_DIR}; ${RELEASE_DIR} is for an installed release.\n` +
+        `      To keep the mounts you made from source in ${RELEASE_DIR}, move them once:\n` +
+        (process.platform === "win32"
+          ? `      $env:OVC_HOME="${RELEASE_DIR}"; ovc-dev daemon stop; Remove-Item Env:OVC_HOME; Move-Item "${RELEASE_DIR}" "${OVC_DIR}"`
+          : `      OVC_HOME=${RELEASE_DIR} ovc-dev daemon stop && mv ${RELEASE_DIR} ${OVC_DIR}`),
+    );
+  }
   const run = cmd && Object.hasOwn(commands, cmd) ? commands[cmd] : undefined;
   if (!run) {
     console.log(USAGE);
