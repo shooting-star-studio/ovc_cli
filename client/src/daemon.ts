@@ -5,6 +5,7 @@ import { join } from "path";
 import type Fuse from "@cocalc/fuse-native";
 import { OVC_DIR, SOCK_PATH, PID_PATH, CACHE_DIR, overlappingMount, overlayDir, repoDir } from "./core/ipc.ts";
 import { localBlobs } from "./storage/objects.ts";
+import { fetchBlobs, fetchHistory, push } from "./storage/sync.ts";
 import type { Request, Response } from "./core/ipc.ts";
 import type { TreeEntry } from "./core/remote-client.ts";
 import { BlobStore } from "./core/store.ts";
@@ -168,6 +169,13 @@ async function handle(req: Request): Promise<Response> {
       return handleUnmount(req.mountpoint);
     case "status":
       return { ok: true, mounts: [...mounts.values()].map(({ remote, mountpoint }) => ({ remote, mountpoint })) };
+    // the CLI's server traffic: errors come back as { ok: false, error } with the same message
+    case "push":
+      return { ok: true, result: await push(req.ovc, req.remote, req.branch, { commit: req.commit, token: req.token }) };
+    case "fetch":
+      return { ok: true, result: await fetchHistory(req.ovc, req.remote, req.branch, { token: req.token }) };
+    case "blobs":
+      return { ok: true, result: await fetchBlobs(req.ovc, req.remote, req.hashes, { token: req.token }) };
     case "shutdown":
       setTimeout(shutdown, 50); // after the reply is written
       return { ok: true };

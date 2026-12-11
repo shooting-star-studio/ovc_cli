@@ -7,7 +7,7 @@ import { daemonCommand, install, uninstall } from "./boot.ts";
 import { diffTrees, type Change } from "../core/diff.ts";
 import type { Conflict } from "../core/merge.ts";
 import { ignoredPath } from "../core/ignore.ts";
-import { FROM_SOURCE, OVC_DIR, overlayDir, RELEASE_DIR, repoDir, send, SOCK_PATH, type Response } from "../core/ipc.ts";
+import { FROM_SOURCE, OVC_DIR, overlayDir, RELEASE_DIR, repoDir, send, SOCK_PATH, type Request, type Response } from "../core/ipc.ts";
 import { fileMode, flattenTree, type Entry, type TreeLoader, type WorkFile } from "../core/merkle.ts";
 import type { TreeEntry } from "../core/remote-client.ts";
 import { removeToken, saveToken, serverKey, tokensPath } from "../core/auth-token.ts";
@@ -29,7 +29,7 @@ import {
   type OpResult,
 } from "../storage/operation.ts";
 import { Repository } from "../storage/repository.ts";
-import { fetchBlobs, fetchHistory, push } from "../storage/sync.ts";
+import { setBlobDownloader, type PushResult } from "../storage/sync.ts";
 
 const USAGE = `usage: ovc <command>
 
@@ -136,6 +136,29 @@ async function ensureDaemon() {
   }
   throw new Error("daemon did not start in time");
 }
+
+/**
+ * Sends a server request through the daemon, starting it if needed: the CLI never talks HTTP
+ * itself. Resolves with the daemon's result, or throws its error message.
+ */
+async function viaDaemon<T>(req: Request): Promise<T> {
+  await ensureDaemon();
+  const res = await send(req);
+  if (!res.ok) throw new Error(res.error);
+  return res.result as T;
+}
+
+/** OVC_TOKEN for the daemon: it was started with its own environment, so the CLI passes it along. */
+const envToken = () => process.env.OVC_TOKEN?.trim() || undefined;
+
+const fetchViaDaemon = (ovc: string, remote: string, branch: string) =>
+  viaDaemon<string>({ cmd: "fetch", ovc: resolve(ovc), remote, branch, token: envToken() });
+
+const blobsViaDaemon = (ovc: string, remote: string, hashes: string[]) =>
+  viaDaemon<number>({ cmd: "blobs", ovc: resolve(ovc), remote, hashes, token: envToken() });
+
+// pull, merge and rebase download missing blobs through the daemon too
+setBlobDownloader(blobsViaDaemon);
 
 function report(res: Response): number {
   if (!res.ok) {
@@ -323,7 +346,7 @@ const commands: Record<string, Command> = {
       repo = await Repository.init(mountpoint, ovc);
       try {
         await repo.setRemote("origin", url);
-        const commit = await fetchHistory(repo, url, "main");
+        const commit = await fetchViaDaemon(ovc, url, "main");
         await writeAtomic(repo.branchPath("main"), commit + "\n");
         await repo.resetIndexToTree((await readCommit(ovc, commit)).treeHash);
       } catch (e) {
@@ -593,8 +616,8 @@ const commands: Record<string, Command> = {
     const remoteUrl = await repo.getRemote(remoteName);
     if (!remoteUrl) throw new Error(`fatal: no remote '${remoteName}' (run 'ovc remote add <name> <url>')`);
     const branch = branchName || (await repo.currentBranch()) || "main";
-    const target = await fetchHistory(repo, remoteUrl, branch);
-    const res = await repo.pullTo(target, (hashes) => fetchBlobs(repo, remoteUrl, hashes));
+    const target = await fetchViaDaemon(repo.ovc, remoteUrl, branch);
+    const res = await repo.pullTo(target, (hashes) => blobsViaDaemon(repo.ovc, remoteUrl, hashes));
     if (res.status === "up-to-date") console.log("Already up to date.");
     else if (res.status === "ahead") console.log("Your branch is ahead of the remote; nothing to pull.");
     if (res.status === "diverged") {
@@ -668,7 +691,14 @@ const commands: Record<string, Command> = {
     }
     const branch = branchName || (await repo.currentBranch()) || "main";
     console.log(`Pushing to ${remoteUrl} (${branch})...`);
-    const res = await push(repo, remoteUrl, branch);
+    const res = await viaDaemon<PushResult>({
+      cmd: "push",
+      ovc: resolve(repo.ovc),
+      commit: await repo.headCommit(),
+      remote: remoteUrl,
+      branch,
+      token: envToken(),
+    });
     if (!res.pushed) {
       console.log(res.message);
     } else {

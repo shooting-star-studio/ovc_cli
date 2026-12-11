@@ -46,10 +46,15 @@ export type Request =
   | { cmd: "committed"; mountpoint: string; files: { repoPath: string; hash: string }[] }
   | { cmd: "unmount"; mountpoint: string }
   | { cmd: "status" }
+  // Server traffic goes through the daemon: the CLI never talks HTTP. `ovc` is the repository's .ovc
+  // folder (absolute), where the daemon stores what it downloads; `token` is the CLI's OVC_TOKEN, if set.
+  | { cmd: "push"; ovc: string; commit: string | null; remote: string; branch: string; token?: string }
+  | { cmd: "fetch"; ovc: string; remote: string; branch: string; token?: string }
+  | { cmd: "blobs"; ovc: string; remote: string; hashes: string[]; token?: string }
   | { cmd: "shutdown" };
 
 export type Response =
-  | { ok: true; mounts?: { remote: string; mountpoint: string }[]; files?: MountFile[] }
+  | { ok: true; mounts?: { remote: string; mountpoint: string }[]; files?: MountFile[]; result?: unknown }
   | { ok: false; error: string };
 
 /** Sends one JSON request over the daemon socket (a named pipe on Windows) and resolves with the single JSON response line. */
