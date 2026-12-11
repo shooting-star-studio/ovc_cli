@@ -7,7 +7,7 @@ import { OVC_DIR, SOCK_PATH, PID_PATH, CACHE_DIR, overlappingMount, overlayDir, 
 import { localBlobs } from "./storage/objects.ts";
 import { fetchBlobs, fetchHistory, push } from "./storage/sync.ts";
 import type { Request, Response } from "./core/ipc.ts";
-import type { TreeEntry } from "./core/remote-client.ts";
+import { whoami, type TreeEntry } from "./core/remote-client.ts";
 import { BlobStore } from "./core/store.ts";
 import { Checkout } from "./core/checkout.ts";
 import { mountNfs, type NfsMount } from "./channels/nfs/index.ts";
@@ -176,6 +176,8 @@ async function handle(req: Request): Promise<Response> {
       return { ok: true, result: await fetchHistory(req.ovc, req.remote, req.branch, { token: req.token }) };
     case "blobs":
       return { ok: true, result: await fetchBlobs(req.ovc, req.remote, req.hashes, { token: req.token }) };
+    case "whoami":
+      return { ok: true, result: await whoami(req.origin, req.token) };
     case "shutdown":
       setTimeout(shutdown, 50); // after the reply is written
       return { ok: true };
@@ -202,6 +204,18 @@ process.on("SIGINT", shutdown);
 // a stale unix socket file blocks listen(); Windows named pipes vanish with their process
 if (process.platform !== "win32" && existsSync(SOCK_PATH)) unlinkSync(SOCK_PATH);
 
+/**
+ * The message the CLI shows for a failed request. Node's fetch says only "fetch failed" when it
+ * can't reach a server; name the cause the way the CLI did when it fetched under Bun.
+ */
+function describeError(e: unknown): string {
+  const err = e as Error & { cause?: { code?: string; message?: string } };
+  if (err?.message === "fetch failed" && err.cause) {
+    return `${err.cause.code ?? err.cause.message}: Unable to connect. Is the computer able to access the url?`;
+  }
+  return err?.message ?? String(e);
+}
+
 const server = createServer((socket) => {
   let buf = "";
   socket.on("data", async (chunk) => {
@@ -213,7 +227,7 @@ const server = createServer((socket) => {
     try {
       res = await handle(JSON.parse(line));
     } catch (e) {
-      res = { ok: false, error: (e as Error).message };
+      res = { ok: false, error: describeError(e) };
     }
     socket.end(JSON.stringify(res) + "\n");
   });

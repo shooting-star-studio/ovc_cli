@@ -53,6 +53,14 @@ jobs:
         timeout-minutes: 5
       - run: bun test
         timeout-minutes: 10
+      # Server traffic goes through the daemon (ipc.ts): the CLI must not call fetch or the sync functions itself.
+      - name: CLI talks to the server only through the daemon
+        timeout-minutes: 1
+        run: |
+          if grep -rnE '\bfetch\(|import \{[^}]*\b(push|fetchHistory|fetchBlobs|fetchBlob|whoami)\b' src/cli; then
+            echo "::error::src/cli calls the server directly; send the request through the daemon (viaDaemon)"
+            exit 1
+          fi
       # The daemon runs under Node, which is stricter than Bun about import cycles: load its modules there.
       - name: Daemon modules load under Node
         timeout-minutes: 2

@@ -9,7 +9,7 @@ import type { Conflict } from "../core/merge.ts";
 import { ignoredPath } from "../core/ignore.ts";
 import { FROM_SOURCE, OVC_DIR, overlayDir, RELEASE_DIR, repoDir, send, SOCK_PATH, type Request, type Response } from "../core/ipc.ts";
 import { fileMode, flattenTree, type Entry, type TreeLoader, type WorkFile } from "../core/merkle.ts";
-import type { TreeEntry } from "../core/remote-client.ts";
+import type { Me, TreeEntry } from "../core/remote-client.ts";
 import { removeToken, saveToken, serverKey, tokensPath } from "../core/auth-token.ts";
 import { childPath } from "../core/util.ts";
 import { formatPerson, readCommit, writeAtomic } from "../storage/objects.ts";
@@ -312,10 +312,7 @@ const commands: Record<string, Command> = {
       }
     }
     if (!token) throw new Error("no token given");
-    const res = await fetch(`${origin}/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
-    if (res.status === 401) throw new Error("the server rejected this token (wrong, expired or revoked)");
-    if (!res.ok) throw new Error(`${origin}/auth/me failed: HTTP ${res.status}; is this an ovc server?`);
-    const me = (await res.json()) as { user: { username: string }; token?: { name: string; expiresAt: string | null } };
+    const me = await viaDaemon<Me>({ cmd: "whoami", origin, token });
     saveToken(origin, token, me.user.username);
     const exp = me.token?.expiresAt ? `, expires ${new Date(me.token.expiresAt).toISOString().slice(0, 10)}` : "";
     console.log(`Logged in to ${origin} as ${me.user.username} (token "${me.token?.name ?? "?"}"${exp})`);

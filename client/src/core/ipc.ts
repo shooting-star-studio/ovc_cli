@@ -51,6 +51,8 @@ export type Request =
   | { cmd: "push"; ovc: string; commit: string | null; remote: string; branch: string; token?: string }
   | { cmd: "fetch"; ovc: string; remote: string; branch: string; token?: string }
   | { cmd: "blobs"; ovc: string; remote: string; hashes: string[]; token?: string }
+  // ovc login: checks a token with the server before the CLI saves it
+  | { cmd: "whoami"; origin: string; token: string }
   | { cmd: "shutdown" };
 
 export type Response =
