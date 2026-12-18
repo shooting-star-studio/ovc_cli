@@ -12,7 +12,7 @@ import { BlobStore } from "../../client/src/core/store.ts";
 import { hasObject, readBlob, readCommit } from "../../client/src/storage/objects.ts";
 import { abort, checkoutSide, continueRebase, finishMerge, merge, readOperation, rebase } from "../../client/src/storage/operation.ts";
 import { Repository } from "../../client/src/storage/repository.ts";
-import { fetchHistory, push } from "../../client/src/storage/sync.ts";
+import { fetchHistory, fetchObject, push } from "../../client/src/storage/sync.ts";
 
 let dirs: string[] = [];
 let server: ReturnType<typeof createServer>;
@@ -51,7 +51,7 @@ async function mountClone() {
   await bob.setRemote("origin", url);
   const head = await fetchHistory(bob, url);
   const overlay = await tmp();
-  const store = new BlobStore(url, await tmp(), async (id) => ((await hasObject(bob.ovc, id)) ? readBlob(bob.ovc, id) : null));
+  const store = new BlobStore(url, await tmp(), async (id) => ((await hasObject(bob.ovc, id)) ? readBlob(bob.ovc, id) : null), (h) => fetchObject(url, h));
   const co = new Checkout(store, overlay, bob.root);
   const entries = [];
   for (const [path, e] of await flattenTree((await readCommit(bob.ovc, head)).treeHash, bob.loader())) {

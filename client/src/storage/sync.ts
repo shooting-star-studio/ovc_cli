@@ -6,6 +6,7 @@ import { ancestors } from "../core/merge.ts";
 import { treeHash, type Entry } from "../core/merkle.ts";
 import { hasObject, parentsOf, readCommit, readCompressed, readTree, writeCompressed, writeRaw } from "./objects.ts";
 import { authHeaders, httpFailure } from "../core/auth-token.ts";
+import type { Me } from "../core/remote-client.ts";
 
 /**
  * A repository as these functions need it: a Repository, or just the path of its .ovc folder. The
@@ -26,6 +27,21 @@ export const UPLOAD_BATCH_BYTES = 20 * 1024 * 1024;
 
 /** GET with the token for `url`'s server. */
 const get = (url: string, token?: string) => fetch(url, { headers: headersFor(url, token) });
+
+/** One object's bytes, as the server stores them uncompressed. A mount downloads file contents with it; the caller checks the hash. */
+export async function fetchObject(remoteUrl: string, hash: string, token?: string): Promise<Uint8Array> {
+  const res = await get(`${remoteUrl.replace(/\/+$/, "")}/api/objects/${hash}`, token);
+  if (!res.ok) throw httpFailure(`fetching object ${hash} failed`, remoteUrl, res.status);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/** Asks `origin`'s server who `token` belongs to: `ovc login` checks a token with this before saving it. */
+export async function whoami(origin: string, token: string): Promise<Me> {
+  const res = await fetch(`${origin}/auth/me`, { headers: { Authorization: `Bearer ${token}` } });
+  if (res.status === 401) throw new Error("the server rejected this token (wrong, expired or revoked)");
+  if (!res.ok) throw new Error(`${origin}/auth/me failed: HTTP ${res.status}; is this an ovc server?`);
+  return (await res.json()) as Me;
+}
 
 /** The server's `{ error }` message, if it sent one. */
 const errorOf = async (res: Response) =>

@@ -223,14 +223,13 @@ describe.skipIf(!MONGO)("auth", () => {
     process.env.OVC_TOKEN = t.token;
     try {
       const clone = await newRepo("x", "x"); // any repo to fetch into
-      const { fetchHistory, fetchBlobs } = await import("../../client/src/storage/sync.ts");
+      const { fetchHistory, fetchBlobs, fetchObject } = await import("../../client/src/storage/sync.ts");
       const head = await fetchHistory(clone, `${base}/alice/big`);
       expect(head).toBe((await work.headCommit())!);
-      const { fetchBlob } = await import("../../client/src/core/remote-client.ts");
       const { readCommit, readTree } = await import("../../client/src/storage/objects.ts");
       const entries = await readTree(clone.ovc, (await readCommit(clone.ovc, head)).treeHash);
       // the daemon's path: the repo prefix is kept and the token sent
-      const blob = await fetchBlob(`${base}/alice/big`, entries[0]!.hash);
+      const blob = await fetchObject(`${base}/alice/big`, entries[0]!.hash);
       expect(blob.length).toBe(entries[0]!.size);
       expect(await fetchBlobs(clone, `${base}/alice/big`, entries.map((e) => e.hash))).toBe(entries.length);
     } finally {

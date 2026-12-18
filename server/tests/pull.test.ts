@@ -8,7 +8,7 @@ import { Checkout } from "../../client/src/core/checkout.ts";
 import { flattenTree } from "../../client/src/core/merkle.ts";
 import { planUpdate } from "../../client/src/core/update.ts";
 import { Repository } from "../../client/src/storage/repository.ts";
-import { fetchBlobs, fetchHistory, push } from "../../client/src/storage/sync.ts";
+import { fetchBlobs, fetchHistory, fetchObject, push } from "../../client/src/storage/sync.ts";
 import { merge, rebase } from "../../client/src/storage/operation.ts";
 import { readCommit } from "../../client/src/storage/objects.ts";
 
@@ -149,7 +149,7 @@ test("mount: pull swaps changed nodes without downloading anything", async () =>
   const bob = await Repository.init(await tmp(), undefined);
   await bob.setRemote("origin", url);
   const c1 = await fetchHistory(bob, url);
-  const store = new BlobStore(url, join(await tmp(), "blobs"));
+  const store = new BlobStore(url, join(await tmp(), "blobs"), undefined, (h) => fetchObject(url, h));
   const co = new Checkout(store, join(await tmp(), "overlay"), "/mnt");
   const entries = [];
   for (const [path, e] of await flattenTree((await bob.treeOf(c1)) ?? "", bob.loader())) {

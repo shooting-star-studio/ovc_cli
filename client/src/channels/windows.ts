@@ -592,7 +592,9 @@ function startFetcher(remote: string, dir: string, ovc: string) {
 
 if (!isMainThread && workerData?.ovcFetcher) {
   const { remote, dir, ovc, signal } = workerData as { remote: string; dir: string; ovc: string; signal: Int32Array };
-  const store = new BlobStore(remote, dir, localBlobs(ovc));
+  // loaded here, not at the top: sync.ts reaches ipc.ts, which imports this module
+  const sync = import("../storage/sync.ts");
+  const store = new BlobStore(remote, dir, localBlobs(ovc), async (h) => (await sync).fetchObject(remote, h));
   parentPort!.on("message", async (blobId: string) => {
     let result = 2;
     try {

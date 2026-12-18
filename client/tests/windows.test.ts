@@ -5,6 +5,7 @@ import { createHash } from "crypto";
 import { join } from "path";
 import koffi from "koffi";
 import { BlobStore } from "../src/core/store.ts";
+import { fetchObject } from "../src/storage/sync.ts";
 import { Checkout, FsError } from "../src/core/checkout.ts";
 import {
   dirInfo,
@@ -18,6 +19,9 @@ import {
   winfspOps,
 } from "../src/channels/windows.ts";
 
+// downloads the way the daemon does, so a stubbed fetch stands in for the server
+const download = (id: string) => fetchObject("http://unused.invalid", id);
+
 // Exercises the WinFsp callbacks on Linux: real memory through Koffi, a fake FspFileSystemAddDirInfo,
 // and a synchronous fake download. The mount itself needs Windows and WinFsp.
 
@@ -29,7 +33,7 @@ const FILE_WRITE_DATA = 0x2;
 function setup(paths: string[]) {
   const dir = mkdtempSync(join(tmpdir(), "ovc-win-"));
   const blobs = join(dir, "blobs");
-  const co = new Checkout(new BlobStore("http://unused.invalid", blobs), join(dir, "overlay"), "X:");
+  const co = new Checkout(new BlobStore("http://unused.invalid", blobs, undefined, download), join(dir, "overlay"), "X:");
   co.loadTree(paths.map((path) => ({ path, blobId: HELLO, size: 5, mode: 0o100644 })));
   const fetched: string[] = [];
   const listed: { name: string; size: number }[] = [];
@@ -226,7 +230,7 @@ test("a daemon restart (a fresh Checkout on the same overlay dir) restores the t
   co.rename("\\docs".replace(/\\/g, "/"), "/notes");
 
   // simulates the daemon dying and restarting: a new Checkout against the same overlay, no clean shutdown
-  const again = new Checkout(new BlobStore("http://unused.invalid", join(dir, "blobs")), join(dir, "overlay"), "X:");
+  const again = new Checkout(new BlobStore("http://unused.invalid", join(dir, "blobs"), undefined, download), join(dir, "overlay"), "X:");
   expect(again.restored).toBe(true);
   const a = again.file("/notes/a.txt");
   expect(a.blobId).toBe(HELLO);

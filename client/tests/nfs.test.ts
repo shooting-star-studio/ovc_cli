@@ -5,10 +5,14 @@ import { createHash } from "crypto";
 import { join } from "path";
 import { connect, type AddressInfo, type Server, type Socket } from "net";
 import { BlobStore } from "../src/core/store.ts";
+import { fetchObject } from "../src/storage/sync.ts";
 import { Checkout } from "../src/core/checkout.ts";
 import { startNfsServer } from "../src/channels/nfs/index.ts";
 import { MOUNT_PROG, NFS_PROG } from "../src/channels/nfs/nfs3.ts";
 import { XdrReader, XdrWriter } from "../src/channels/nfs/xdr.ts";
+
+// downloads the way the daemon does, so a stubbed fetch stands in for the server
+const download = (id: string) => fetchObject("http://unused.invalid", id);
 
 // Speaks NFSv3 to the server over TCP, so it runs anywhere without mounting.
 
@@ -23,7 +27,7 @@ afterEach(() => {
 
 async function setup(paths: string[]) {
   const dir = mkdtempSync(join(tmpdir(), "ovc-nfs-"));
-  const co = new Checkout(new BlobStore("http://unused.invalid", join(dir, "blobs")), join(dir, "overlay"), "/mnt");
+  const co = new Checkout(new BlobStore("http://unused.invalid", join(dir, "blobs"), undefined, download), join(dir, "overlay"), "/mnt");
   co.loadTree(paths.map((path) => ({ path, blobId: HELLO, size: 5, mode: 0o100644 })));
   server = await startNfsServer(co);
   const port = (server.address() as AddressInfo).port;
