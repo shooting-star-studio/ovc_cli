@@ -3,11 +3,11 @@ import { mkdirSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "
 import { createHash } from "crypto";
 import { join } from "path";
 import type Fuse from "@cocalc/fuse-native";
-import { OVC_DIR, SOCK_PATH, PID_PATH, CACHE_DIR, overlappingMount, overlayDir, repoDir } from "./core/ipc.ts";
+import { OVC_DIR, SOCK_PATH, PID_PATH, CACHE_DIR, overlappingMount, overlayDir, repoDir } from "@ovc/shared/core/ipc.ts";
 import { localBlobs } from "@ovc/shared/storage/objects.ts";
-import { fetchBlobs, fetchHistory, push } from "@ovc/shared/storage/sync.ts";
-import type { Request, Response } from "./core/ipc.ts";
-import { whoami, type TreeEntry } from "@ovc/shared/core/remote-client.ts";
+import { fetchBlobs, fetchHistory, fetchObject, push, whoami } from "@ovc/shared/storage/sync.ts";
+import type { Request, Response } from "@ovc/shared/core/ipc.ts";
+import type { TreeEntry } from "@ovc/shared/core/remote-client.ts";
 import { BlobStore } from "./core/store.ts";
 import { Checkout } from "./core/checkout.ts";
 import { mountNfs, type NfsMount } from "./channels/nfs/index.ts";
@@ -56,7 +56,7 @@ async function handleMount(remote: string, mountpoint: string, entries?: TreeEnt
   // Blobs are shared by every mount of a remote; overlays (local edits) are per mount.
   // Blobs already committed from this mountpoint come off disk instead of over the network.
   const ovc = repoDir(mountpoint);
-  const store = new BlobStore(remote, join(CACHE_DIR, "blobs", hashOf(remote)), localBlobs(ovc));
+  const store = new BlobStore(remote, join(CACHE_DIR, "blobs", hashOf(remote)), localBlobs(ovc), (h) => fetchObject(remote, h));
   let checkout: Checkout;
   try {
     // restores the saved tree (and local edits) if this mountpoint was mounted before

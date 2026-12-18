@@ -1,15 +1,14 @@
 import { createHash } from "crypto";
 import { join, sep } from "path";
-import { PIPE_PATH } from "../channels/windows.ts";
-import type { MountFile } from "./checkout.ts";
-import type { TreeEntry } from "@ovc/shared/core/remote-client.ts";
-import type { Update } from "@ovc/shared/core/update.ts";
-import { OVC_DIR, RELEASE_DIR } from "@ovc/shared/core/paths.ts";
+import type { TreeEntry } from "./remote-client.ts";
+import type { Update } from "./update.ts";
+import { OVC_DIR, RELEASE_DIR } from "./paths.ts";
 
-// The state folders live in @ovc/shared (auth-token.ts needs OVC_DIR too); re-exported for the CLI and daemon.
-export { FROM_SOURCE, OVC_DIR, RELEASE_DIR } from "@ovc/shared/core/paths.ts";
+// The state folders live in paths.ts (auth-token.ts needs OVC_DIR too); re-exported for the CLI and daemon.
+export { FROM_SOURCE, OVC_DIR, RELEASE_DIR } from "./paths.ts";
 // Windows has no unix sockets for Node/Bun to share, so the daemon listens on a named pipe there. Pipe names are
 // machine-wide: any folder but the release default gets its own pipe, so two daemons never answer for each other.
+export const PIPE_PATH = "\\\\.\\pipe\\ovc-daemon";
 const pipePath = () =>
   OVC_DIR.toLowerCase() === RELEASE_DIR.toLowerCase()
     ? PIPE_PATH
@@ -50,6 +49,18 @@ export type Request =
   // ovc login: checks a token with the server before the CLI saves it
   | { cmd: "whoami"; origin: string; token: string }
   | { cmd: "shutdown" };
+
+/**
+ * One file as the CLI needs it to build a commit. `hash` is set for files nobody opened, so they're
+ * never read; otherwise `path` is the overlay copy to hash. `mode` is the node's mode as is.
+ */
+export interface MountFile {
+  repoPath: string;
+  path: string;
+  size: number;
+  mode: number;
+  hash?: string;
+}
 
 export type Response =
   | { ok: true; mounts?: { remote: string; mountpoint: string }[]; files?: MountFile[]; result?: unknown }

@@ -7,7 +7,7 @@ import { daemonCommand, install, uninstall } from "./boot.ts";
 import { diffTrees, type Change } from "@ovc/shared/core/diff.ts";
 import type { Conflict } from "@ovc/shared/core/merge.ts";
 import { ignoredPath } from "@ovc/shared/core/ignore.ts";
-import { FROM_SOURCE, OVC_DIR, overlayDir, RELEASE_DIR, repoDir, send, SOCK_PATH, type Request, type Response } from "../core/ipc.ts";
+import { FROM_SOURCE, OVC_DIR, overlayDir, RELEASE_DIR, repoDir, send, SOCK_PATH, type Request, type Response } from "@ovc/shared/core/ipc.ts";
 import { fileMode, flattenTree, type Entry, type TreeLoader, type WorkFile } from "@ovc/shared/core/merkle.ts";
 import type { Me, TreeEntry } from "@ovc/shared/core/remote-client.ts";
 import { removeToken, saveToken, serverKey, tokensPath } from "@ovc/shared/core/auth-token.ts";

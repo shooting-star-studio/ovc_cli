@@ -1,7 +1,8 @@
 import { computeLineDiff, diffTrees, findBlobHash, traceDiffTrees } from "@ovc/shared/core/diff.ts";
 import { isHash } from "@ovc/shared/core/hash.ts";
 import { flattenTree, type Entry, type TreeLoader } from "@ovc/shared/core/merkle.ts";
-import type { Commit } from "@ovc/shared/storage/objects.ts";
+import { inflateRawSync } from "node:zlib";
+import { parentsOf, type Commit } from "@ovc/shared/storage/objects.ts";
 import { Repository } from "@ovc/shared/storage/repository.ts";
 import { childPath } from "@ovc/shared/core/util.ts";
 import { cloudConfigFromEnv, cloudProvider } from "./store/cloud.ts";
@@ -9,6 +10,7 @@ import { fsProvider } from "./store/fs.ts";
 import {
   firstParentLog,
   hasAncestor,
+  MAX_OBJECT_BYTES,
   NotFound,
   readCommit,
   resolveRev,
@@ -34,7 +36,8 @@ type Ctx = {
   /** the repository this request is for */
   store: () => Promise<RepoStore>;
 };
-type Route = { method?: "POST"; handle: (ctx: Ctx) => Promise<Response> };
+/** `readOnly`: a POST that only reads, so it needs read access instead of write. */
+type Route = { method?: "POST"; readOnly?: boolean; handle: (ctx: Ctx) => Promise<Response> };
 
 const badRequest = (error: string) => Response.json({ error }, { status: 400 });
 
@@ -269,8 +272,91 @@ async function uploadObjects({ store: open, req }: Ctx) {
     const err = verifyObject(hash, bytes);
     if (err) return badRequest(err);
   }
-  for (const { hash, bytes } of decoded) await store.putCompressed(hash, bytes);
+  await mapLimit(decoded, 16, ({ hash, bytes }) => store.putCompressed(hash, bytes));
   return Response.json({ success: true, count: objects.length });
+}
+
+/** Most objects one POST /api/objects/batch may ask for, or send back. */
+export const MAX_BATCH_OBJECTS = 1000;
+/** Rough cap on one batch response's size; the first object is always sent, however big. */
+export const MAX_BATCH_BYTES = 32 * 1024 * 1024;
+/** Length that marks a requested object the server doesn't have. */
+export const BATCH_MISSING = 0xffffffff;
+
+/**
+ * POST /api/objects/batch `{ hashes, ancestors?, stop? }`: stored (deflated) objects, each as its
+ * 32-byte hash, a 4-byte big-endian length (BATCH_MISSING: not stored), then the bytes.
+ * Without `ancestors`: the objects in `hashes`, in order. With `ancestors`: `hashes` are commits,
+ * and their ancestors follow, breadth first, not past any commit in `stop`. A response that hits
+ * the count or size cap ends early; the client asks again for what it still lacks.
+ * Pull and clone fetch with it: a few requests instead of one per object.
+ */
+async function objectsBatch({ store: open, req }: Ctx) {
+  const store = await open();
+  const body = (await req.json()) as { hashes?: unknown; ancestors?: unknown; stop?: unknown };
+  const hashList = (a: unknown): a is string[] => Array.isArray(a) && a.every((h) => typeof h === "string" && isHash(h));
+  const { hashes } = body;
+  const stop = body.stop ?? [];
+  if (!hashList(hashes) || !hashList(stop)) return badRequest("hashes must be object hashes");
+  if (hashes.length > MAX_BATCH_OBJECTS) return badRequest(`at most ${MAX_BATCH_OBJECTS} hashes per request`);
+
+  const parts: Uint8Array[] = [];
+  let count = 0;
+  let size = 0;
+  const full = () => count >= MAX_BATCH_OBJECTS || size >= MAX_BATCH_BYTES;
+  const add = (hash: string, data: Uint8Array | null) => {
+    const head = new Uint8Array(36);
+    head.set(Buffer.from(hash, "hex"));
+    new DataView(head.buffer).setUint32(32, data ? data.byteLength : BATCH_MISSING);
+    parts.push(head);
+    if (data) parts.push(data);
+    count++;
+    size += 36 + (data?.byteLength ?? 0);
+  };
+  /** Reads `group` in parallel and adds each to the response; returns what was found. */
+  const send = async (group: string[]) => {
+    const found = await Promise.all(group.map((h) => store.getCompressed(h)));
+    group.forEach((h, i) => add(h, found[i] ?? null));
+    return found;
+  };
+
+  if (!body.ancestors) {
+    for (let i = 0; i < hashes.length && !full(); i += 16) await send(hashes.slice(i, i + 16));
+  } else {
+    const seen = new Set<string>(stop);
+    let level = [...new Set(hashes)].filter((h) => !seen.has(h));
+    while (level.length && !full()) {
+      const next: string[] = [];
+      for (let i = 0; i < level.length && !full(); i += 16) {
+        const group = level.slice(i, i + 16);
+        for (const h of group) seen.add(h);
+        const found = await send(group);
+        for (const data of found) {
+          if (!data) continue;
+          const obj = JSON.parse(new TextDecoder().decode(inflateRawSync(data, { maxOutputLength: MAX_OBJECT_BYTES })));
+          if (obj?.type === "commit" || obj?.type === "changeset") {
+            for (const p of parentsOf(obj)) if (typeof p === "string" && isHash(p) && !seen.has(p)) next.push(p);
+          }
+        }
+      }
+      level = [...new Set(next)].filter((h) => !seen.has(h));
+    }
+  }
+  return new Response(Buffer.concat(parts), { headers: { "Content-Type": "application/octet-stream" } });
+}
+
+/** Runs `fn` over `items` with at most `limit` in flight; results in input order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
 }
 
 async function updateRef({ store: open, req }: Ctx) {
@@ -317,6 +403,7 @@ const REPO_ROUTES: Record<string, Route> = {
   "/api/sync/check-objects": { method: "POST", handle: guarded(checkObjects) },
   "/api/sync/upload-objects": { method: "POST", handle: guarded(uploadObjects) },
   "/api/sync/update-ref": { method: "POST", handle: guarded(updateRef) },
+  "/api/objects/batch": { method: "POST", readOnly: true, handle: guarded(objectsBatch) },
 };
 
 /** Routes on the legacy server's working copy; `/api/*` only, fs store only. */
@@ -397,8 +484,9 @@ export function createServer(
       if (key === "default") return notFound();
       const [owner, name] = key.split("/") as [string, string];
       try {
-        // every POST on a repository is part of a push
-        const { repo } = await auth.authorize(await who(), owner, name, req.method === "POST" ? "write" : "read");
+        // every POST on a repository is part of a push, except the read-only ones
+        const need = req.method === "POST" && !route?.readOnly ? "write" : "read";
+        const { repo } = await auth.authorize(await who(), owner, name, need);
         storeKey = repo._id.toHexString(); // objects and refs are keyed by id, so renames don't move data
       } catch (e) {
         return errorResponse(e);

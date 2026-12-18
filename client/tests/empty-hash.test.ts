@@ -7,7 +7,7 @@ import { EMPTY_HASH, sha256 } from "@ovc/shared/core/hash.ts";
 import { treeHash } from "@ovc/shared/core/merkle.ts";
 import { BlobStore } from "../src/core/store.ts";
 import { readBlob, readTree, writeBlob, writeTree } from "@ovc/shared/storage/objects.ts";
-import { overlappingMount } from "../src/core/ipc.ts";
+import { overlappingMount } from "@ovc/shared/core/ipc.ts";
 
 // An empty file and an empty tree hash to the same value, so the object stored under it may be either.
 test("the empty blob and the empty tree share a hash", () => {
