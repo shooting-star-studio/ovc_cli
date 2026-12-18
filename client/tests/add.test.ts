@@ -2,8 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Repository } from "../src/storage/repository.ts";
-import { readCommit, readTree } from "../src/storage/objects.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
+import { readCommit, readTree } from "@ovc/shared/storage/objects.ts";
 
 test("ovc add: staging specific files, partial commits, and staging area", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ovc-add-test-"));

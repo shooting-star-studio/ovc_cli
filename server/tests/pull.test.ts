@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { createServer } from "../src/index.ts";
 import { BlobStore } from "../../client/src/core/store.ts";
 import { Checkout } from "../../client/src/core/checkout.ts";
-import { flattenTree } from "../../client/src/core/merkle.ts";
-import { planUpdate } from "../../client/src/core/update.ts";
-import { Repository } from "../../client/src/storage/repository.ts";
-import { fetchBlobs, fetchHistory, push } from "../../client/src/storage/sync.ts";
-import { merge, rebase } from "../../client/src/storage/operation.ts";
-import { readCommit } from "../../client/src/storage/objects.ts";
+import { flattenTree } from "@ovc/shared/core/merkle.ts";
+import { planUpdate } from "@ovc/shared/core/update.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
+import { fetchBlobs, fetchHistory, fetchObject, push } from "@ovc/shared/storage/sync.ts";
+import { merge, rebase } from "@ovc/shared/storage/operation.ts";
+import { readCommit } from "@ovc/shared/storage/objects.ts";
 
 let dirs: string[] = [];
 let server: ReturnType<typeof createServer>;
@@ -149,7 +149,7 @@ test("mount: pull swaps changed nodes without downloading anything", async () =>
   const bob = await Repository.init(await tmp(), undefined);
   await bob.setRemote("origin", url);
   const c1 = await fetchHistory(bob, url);
-  const store = new BlobStore(url, join(await tmp(), "blobs"));
+  const store = new BlobStore(url, join(await tmp(), "blobs"), undefined, (h) => fetchObject(url, h));
   const co = new Checkout(store, join(await tmp(), "overlay"), "/mnt");
   const entries = [];
   for (const [path, e] of await flattenTree((await bob.treeOf(c1)) ?? "", bob.loader())) {

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
-import { sha256 } from "../src/core/hash.ts";
-import { mergeBase, merge3, mergeTrees, type CommitNode, type MergeIO } from "../src/core/merge.ts";
-import { EXEC_MODE, FILE_MODE, flattenTree, treeFromPaths, type Entry } from "../src/core/merkle.ts";
+import { sha256 } from "@ovc/shared/core/hash.ts";
+import { mergeBase, merge3, mergeTrees, type CommitNode, type MergeIO } from "@ovc/shared/core/merge.ts";
+import { EXEC_MODE, FILE_MODE, flattenTree, treeFromPaths, type Entry } from "@ovc/shared/core/merkle.ts";
 
 // ---------------------------------------------------------------- mergeBase
 

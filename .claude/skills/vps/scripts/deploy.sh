@@ -32,7 +32,8 @@ fi
 # optional (the Next.js app may not exist yet); its node_modules/.next stay here.
 cd "$REPO_ROOT"
 PATHS=()
-for p in client/src client/package.json client/bun.lock server/src server/package.json server/bun.lock \
+for p in package.json bun.lock bunfig.toml patches shared/src shared/package.json client/src client/package.json \
+         server/src server/package.json \
          Dockerfile.server Dockerfile.web .dockerignore Dockerfile.server.dockerignore Dockerfile.web.dockerignore \
          web deploy/helm; do
   [[ -e "$p" ]] && PATHS+=("$p")

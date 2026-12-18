@@ -1,0 +1,4 @@
+[install]
+# One node_modules at the repo root, like npm: client/scripts/package.ts copies native addons out of it,
+# and Dockerfile.server relies on server/ and shared/ resolving packages from /app/node_modules.
+linker = "hoisted"

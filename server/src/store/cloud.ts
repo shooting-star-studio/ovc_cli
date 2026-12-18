@@ -1,8 +1,8 @@
 import { inflateRawSync } from "node:zlib";
 import { S3Client } from "bun";
 import { MongoClient, MongoServerError, type Collection, type Db } from "mongodb";
-import { isHash } from "../../../client/src/core/hash.ts";
-import type { Commit } from "../../../client/src/storage/objects.ts";
+import { isHash } from "@ovc/shared/core/hash.ts";
+import type { Commit } from "@ovc/shared/storage/objects.ts";
 import { MAX_OBJECT_BYTES } from "./history.ts";
 import type { RepoStore, StoreProvider } from "./types.ts";
 
@@ -105,7 +105,9 @@ export class CloudRepoStore implements RepoStore {
     return c && new Uint8Array(inflateRawSync(c, { maxOutputLength: MAX_OBJECT_BYTES }));
   }
   async putCompressed(hash: string, compressed: Uint8Array) {
-    if (await this.has(hash)) return; // content-addressed: same key, same bytes
+    // no exists() call first: push already asked check-objects, and content addressing makes a
+    // rewrite harmless (same key, same bytes), so that call only cost one S3 round trip per object
+    if (this.cache.get(this.key(hash))) return;
     await this.s3.write(this.key(hash), compressed, { type: "application/octet-stream" });
   }
 

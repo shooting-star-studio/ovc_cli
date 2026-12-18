@@ -5,9 +5,13 @@ import { createHash } from "crypto";
 import { join } from "path";
 import Fuse from "@cocalc/fuse-native";
 import { BlobStore } from "../src/core/store.ts";
+import { fetchObject } from "@ovc/shared/storage/sync.ts";
 import { Checkout } from "../src/core/checkout.ts";
 import { fuseOps } from "../src/channels/fuse.ts";
-import { DEFAULT_IGNORE, makeIgnore } from "../src/core/ignore.ts";
+import { DEFAULT_IGNORE, makeIgnore } from "@ovc/shared/core/ignore.ts";
+
+// downloads the way the daemon does, so a stubbed fetch stands in for the server
+const download = (id: string) => fetchObject("http://unused.invalid", id);
 
 // Exercises the core and FUSE channel without a real mount (that needs /dev/fuse).
 
@@ -20,7 +24,7 @@ function call<T>(fn: (cb: (...args: any[]) => void) => void): Promise<T[]> {
 
 function setup(paths: string[]) {
   const dir = mkdtempSync(join(tmpdir(), "ovc-"));
-  const co = new Checkout(new BlobStore("http://unused.invalid", join(dir, "blobs")), join(dir, "overlay"), "/mnt");
+  const co = new Checkout(new BlobStore("http://unused.invalid", join(dir, "blobs"), undefined, download), join(dir, "overlay"), "/mnt");
   co.loadTree(paths.map((path) => ({ path, blobId: HELLO, size: 5, mode: 0o100644 })));
   return { co, ops: fuseOps(co), dir };
 }
@@ -192,7 +196,7 @@ test("a new Checkout restores the saved tree and local edits", async () => {
   co.createFile("/new.txt", 0o644);
   co.rename("/docs", "/notes");
 
-  const again = new Checkout(new BlobStore("http://unused.invalid", join(dir, "blobs")), join(dir, "overlay"), "/mnt");
+  const again = new Checkout(new BlobStore("http://unused.invalid", join(dir, "blobs"), undefined, download), join(dir, "overlay"), "/mnt");
   expect(again.restored).toBe(true);
   const a = again.file("/notes/a.txt");
   expect(a.blobId).toBe(HELLO);
@@ -255,4 +259,17 @@ test("macOS metadata files are ignored by default", () => {
   expect(ignored("src/._a.txt", "._a.txt")).toBe(true);
   expect(ignored(".DS_Store", ".DS_Store")).toBe(true);
   expect(ignored("a._txt", "a._txt")).toBe(false);
+});
+
+test("BlobStore downloads through the function it was given and checks the hash", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ovc-"));
+  const asked: string[] = [];
+  const store = new BlobStore("http://unused.invalid", join(dir, "blobs"), undefined, async (id) => {
+    asked.push(id);
+    return new TextEncoder().encode(id === HELLO ? "hello" : "not what was asked for");
+  });
+  expect(readFileSync(await store.fetch(HELLO), "utf8")).toBe("hello");
+  expect(asked).toEqual([HELLO]);
+  const other = "0".repeat(64);
+  await expect(store.fetch(other)).rejects.toThrow("does not match its hash");
 });

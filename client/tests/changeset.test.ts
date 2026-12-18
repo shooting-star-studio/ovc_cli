@@ -2,10 +2,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { computeFileChanges } from "../src/storage/changes.ts";
-import { parsePerson, readCommit, writeCommit, type ChangesetV2 } from "../src/storage/objects.ts";
-import { Repository } from "../src/storage/repository.ts";
-import { collectReachableObjects, hasAncestor } from "../src/storage/sync.ts";
+import { computeFileChanges } from "@ovc/shared/storage/changes.ts";
+import { parsePerson, readCommit, writeCommit, type ChangesetV2 } from "@ovc/shared/storage/objects.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
+import { collectReachableObjects, hasAncestor } from "@ovc/shared/storage/sync.ts";
 
 let dir: string;
 let repo: Repository;

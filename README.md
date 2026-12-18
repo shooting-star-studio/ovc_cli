@@ -157,18 +157,26 @@ All state is in one folder: `~/.ovc` (set `OVC_HOME` to use another).
 
 ## Layout
 
-- `client/` holds the `ovc` CLI (Bun), the background daemon (Node) that owns
-  the mounts, and the version control code they share.
-  - `src/core/` is platform-independent: the mount's file tree (`checkout.ts`),
-    the blob cache (`store.ts`), Merkle trees and diffs.
-  - `src/storage/` is the repository: objects, refs, the staging index, push
-    and fetch.
+The repo is one Bun workspace (root `package.json`, one `bun.lock`): run
+`bun install` at the root.
+
+- `shared/` (`@ovc/shared`) is the version control code the CLI, the daemon and
+  the server all use. Import it as `@ovc/shared/<path>`, e.g.
+  `import { sha256 } from "@ovc/shared/core/hash.ts"`.
+  - `src/core/` is platform-independent: hashes, Merkle trees, diffs, merges,
+    the state folder (`paths.ts`) and saved access tokens (`auth-token.ts`).
+  - `src/storage/` is the repository: objects, refs, the staging index, merge
+    and rebase, push and fetch.
+- `client/` holds the `ovc` CLI (Bun) and the background daemon (Node) that owns
+  the mounts.
+  - `src/core/` has the mount's file tree (`checkout.ts`), the blob cache
+    (`store.ts`) and the CLI-daemon protocol (`ipc.ts`).
   - `src/channels/` has one mount backend per OS: FUSE on Linux, macFUSE on
     macOS (`macos.ts`), and WinFsp on Windows (`windows.ts`).
   - `scripts/package.ts` builds a release archive; `installation/` has the
     install scripts.
-- `server/` is the ovc api: it hosts repositories over HTTP and reuses the
-  client's storage code. `OVC_STORE=fs` (default) serves one folder with no
+- `server/` is the ovc api: it hosts repositories over HTTP on top of
+  `@ovc/shared`. `OVC_STORE=fs` (default) serves one folder with no
   accounts; `OVC_STORE=cloud` keeps objects in S3/MinIO and refs, changesets,
   accounts, tokens and members in MongoDB (`server/src/store`, `server/src/auth`).
 - `web/` is the Next.js site: sign-up, repositories, changesets, diffs, files,
@@ -208,10 +216,9 @@ Node for this.
    ```
    Make sure `~/.bun/bin` is on your `PATH`.
 
-2. Install dependencies in both packages:
+2. Install dependencies, from the repo root (one Bun workspace: `shared/`, `client/`, `server/`):
    ```
-   cd server && bun install
-   cd ../client && bun install
+   bun install
    ```
    The client install builds `@cocalc/fuse-native`'s native addon via
    `node-gyp`. Bun blocks its postinstall script the first time; approve it
