@@ -105,7 +105,9 @@ export class CloudRepoStore implements RepoStore {
     return c && new Uint8Array(inflateRawSync(c, { maxOutputLength: MAX_OBJECT_BYTES }));
   }
   async putCompressed(hash: string, compressed: Uint8Array) {
-    if (await this.has(hash)) return; // content-addressed: same key, same bytes
+    // no exists() call first: push already asked check-objects, and content addressing makes a
+    // rewrite harmless (same key, same bytes), so that call only cost one S3 round trip per object
+    if (this.cache.get(this.key(hash))) return;
     await this.s3.write(this.key(hash), compressed, { type: "application/octet-stream" });
   }
 

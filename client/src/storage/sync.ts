@@ -1,7 +1,10 @@
-import { EMPTY_HASH, sha256 } from "../core/hash.ts";
+import { readdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { inflateRawSync } from "node:zlib";
+import { EMPTY_HASH, isHash, sha256 } from "../core/hash.ts";
 import { ancestors } from "../core/merge.ts";
 import { treeHash, type Entry } from "../core/merkle.ts";
-import { hasObject, parentsOf, readCommit, readCompressed, readTree, writeRaw } from "./objects.ts";
+import { hasObject, parentsOf, readCommit, readCompressed, readTree, writeCompressed, writeRaw } from "./objects.ts";
 import { authHeaders, httpFailure } from "../core/auth-token.ts";
 
 /**
@@ -84,7 +87,114 @@ const postJson = (url: string, body: unknown, token?: string) =>
     body: JSON.stringify(body),
   });
 
-export type PushResult = { pushed: boolean; message: string; objectsCount?: number; batches?: number };
+// ------------------------------------------------------------------ batch download
+
+/** Most objects one POST /api/objects/batch may ask for (the server's limit). */
+const BATCH_OBJECTS = 1000;
+/** Batch requests in flight at once. */
+const BATCH_PARALLEL = 4;
+/** Length the server sends for an object it doesn't have. */
+const BATCH_MISSING = 0xffffffff;
+
+/** Runs `fn` over `items` with at most `limit` in flight; results in input order. */
+async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]!);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return out;
+}
+
+/** The hashes in `hashes` that aren't stored locally (EMPTY_HASH never is: it is never fetched). */
+async function notStored(ovc: string, hashes: Iterable<string>): Promise<string[]> {
+  const list = [...new Set(hashes)].filter((h) => h !== EMPTY_HASH);
+  const have = await mapLimit(list, 32, (h) => hasObject(ovc, h));
+  return list.filter((_, i) => !have[i]);
+}
+
+/** Servers without POST /api/objects/batch (older than this client): objects come one per request. */
+const noBatch = new Set<string>();
+
+/**
+ * One POST /api/objects/batch. Returns each object the server sent (null: it doesn't have it),
+ * or null when the server has no batch endpoint.
+ */
+async function postBatch(
+  remoteUrl: string,
+  body: { hashes: string[]; ancestors?: boolean; stop?: string[] },
+  token?: string,
+): Promise<Map<string, Uint8Array<ArrayBuffer> | null> | null> {
+  const base = remoteUrl.replace(/\/+$/, "");
+  if (noBatch.has(base)) return null;
+  const res = await postJson(`${base}/api/objects/batch`, body, token);
+  // an unknown route is a plain-text 404; a missing repository is a JSON one
+  if (res.status === 404 && (await res.clone().text()) === "Not Found") {
+    noBatch.add(base);
+    return null;
+  }
+  if (!res.ok) throw httpFailure("fetching objects failed", remoteUrl, res.status, await errorOf(res));
+  const buf = new Uint8Array(await res.arrayBuffer());
+  const view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const out = new Map<string, Uint8Array<ArrayBuffer> | null>();
+  for (let at = 0; at < buf.length; ) {
+    if (at + 36 > buf.length) throw new Error("object batch from the server is truncated");
+    const hash = Buffer.from(buf.subarray(at, at + 32)).toString("hex");
+    const len = view.getUint32(at + 32);
+    at += 36;
+    if (len === BATCH_MISSING) {
+      out.set(hash, null);
+      continue;
+    }
+    if (at + len > buf.length) throw new Error("object batch from the server is truncated");
+    out.set(hash, buf.slice(at, at + len));
+    at += len;
+  }
+  return out;
+}
+
+/**
+ * Fetches the stored (deflated) bytes of every object in `hashes`, BATCH_OBJECTS per request and
+ * BATCH_PARALLEL requests at a time. Null when the server has no batch endpoint.
+ * The caller checks each object against its hash.
+ */
+async function fetchCompressed(remoteUrl: string, hashes: string[], token?: string) {
+  const out = new Map<string, Uint8Array<ArrayBuffer>>();
+  for (let todo = hashes; todo.length; ) {
+    const chunks: string[][] = [];
+    for (let i = 0; i < todo.length; i += BATCH_OBJECTS) chunks.push(todo.slice(i, i + BATCH_OBJECTS));
+    const results = await mapLimit(chunks, BATCH_PARALLEL, (c) => postBatch(remoteUrl, { hashes: c }, token));
+    for (const got of results) {
+      if (!got) return null;
+      for (const [h, data] of got) {
+        if (!data) throw new Error(`object ${h} is not on the server`);
+        out.set(h, data);
+      }
+    }
+    // a response that hit the server's size cap ends early: ask again for the rest
+    const rest = todo.filter((h) => !out.has(h));
+    if (rest.length === todo.length) throw new Error("the server sent none of the requested objects");
+    todo = rest;
+  }
+  return out;
+}
+
+const inflate = (compressed: Uint8Array) => new Uint8Array(inflateRawSync(compressed));
+const decodeJson = (raw: Uint8Array) => JSON.parse(new TextDecoder().decode(raw));
+
+/** Commits the local branches point at: the server needn't send them or anything behind them. */
+async function localHeads(ovc: string): Promise<string[]> {
+  const dir = join(ovc, "refs", "heads");
+  const names = await readdir(dir, { recursive: true }).catch(() => [] as string[]);
+  const heads = await Promise.all(names.map((n) => readFile(join(dir, n), "utf8").then((s) => s.trim(), () => "")));
+  return [...new Set(heads.filter(isHash))].slice(0, 100);
+}
+
+export type PushResult ={ pushed: boolean; message: string; objectsCount?: number; batches?: number };
 
 /**
  * Pushes `commit` (default: the repository's HEAD commit) to `branch` on the remote. Given only an
@@ -159,18 +269,29 @@ export async function push(
 /** Downloads the blobs in `hashes` that aren't stored yet, checking each against its hash. */
 export async function fetchBlobs(repo: RepoRef, remoteUrl: string, hashes: string[], opts: SyncOptions = {}): Promise<number> {
   const ovc = ovcOf(repo);
+  const todo = await notStored(ovc, hashes); // readBlob knows the empty file
+  if (!todo.length) return 0;
+  const got = await fetchCompressed(remoteUrl, todo, opts.token);
+  if (!got) return fetchBlobsOneByOne(ovc, remoteUrl, todo, opts.token);
+  await mapLimit(todo, 16, async (hash) => {
+    const data = got.get(hash)!;
+    if (sha256(inflate(data)) !== hash) throw new Error(`blob ${hash} does not match its hash`);
+    await writeCompressed(ovc, hash, data);
+  });
+  return todo.length;
+}
+
+/** fetchBlobs against a server without the batch endpoint: one request per blob. */
+async function fetchBlobsOneByOne(ovc: string, remoteUrl: string, hashes: string[], token?: string) {
   const base = remoteUrl.replace(/\/+$/, "");
-  let fetched = 0;
-  for (const hash of new Set(hashes)) {
-    if (hash === EMPTY_HASH || (await hasObject(ovc, hash))) continue; // readBlob knows the empty file
-    const res = await get(`${base}/api/objects/${hash}`, opts.token);
+  for (const hash of hashes) {
+    const res = await get(`${base}/api/objects/${hash}`, token);
     if (!res.ok) throw httpFailure(`fetching blob ${hash} failed`, remoteUrl, res.status);
     const bytes = new Uint8Array(await res.arrayBuffer());
     if (sha256(bytes) !== hash) throw new Error(`blob ${hash} does not match its hash`);
     await writeRaw(ovc, hash, bytes);
-    fetched++;
   }
-  return fetched;
+  return hashes.length;
 }
 
 /** How missing blobs are downloaded during pull, merge and rebase. */
@@ -186,9 +307,12 @@ export function setBlobDownloader(download: BlobDownloader) {
 export const downloadBlobs = (repo: RepoRef, remoteUrl: string, hashes: string[]) =>
   blobDownloader(ovcOf(repo), remoteUrl, hashes);
 
+type FetchedCommit = { bytes: Uint8Array<ArrayBuffer>; compressed?: Uint8Array<ArrayBuffer>; treeHash: string; parents: string[] };
+
 /**
  * Downloads `branch`'s commits and trees from the remote, but no blobs: a mount fetches file
  * contents lazily (like git's `--filter=blob:none`). Returns the commit the branch points to.
+ * Every object is checked against its hash, so the server can't hand back different content.
  */
 export async function fetchHistory(repo: RepoRef, remoteUrl: string, branch = "main", opts: SyncOptions = {}): Promise<string> {
   const ovc = ovcOf(repo);
@@ -198,13 +322,112 @@ export async function fetchHistory(repo: RepoRef, remoteUrl: string, branch = "m
   if (!refRes.ok) throw httpFailure("Remote ref check failed", remoteUrl, refRes.status, await errorOf(refRes));
   const { commit } = (await refRes.json()) as { commit: string | null };
   if (!commit) throw new Error(`remote has no commits on branch '${branch}'`);
+  if (await hasObject(ovc, commit)) return commit; // a stored commit always has its whole history
 
-  // every object is checked against its hash, so the server can't hand back different content
+  const commits = await fetchCommitsBatched(ovc, remoteUrl, commit, token);
+  if (!commits) return fetchHistoryOneByOne(ovc, remoteUrl, commit, token);
+  const trees = await fetchTreesBatched(ovc, remoteUrl, [...commits.values()].map((c) => c.treeHash), token);
+  if (!trees) return fetchHistoryOneByOne(ovc, remoteUrl, commit, token);
+
+  // children are stored before their parent, so an interrupted fetch never leaves a tree with missing subtrees
+  const storedTrees = new Set<string>();
+  const storeTree = async (hash: string): Promise<void> => {
+    const t = trees.get(hash);
+    if (!t || storedTrees.has(hash)) return; // not fetched: stored already, or the empty tree
+    storedTrees.add(hash);
+    for (const e of t.entries) if (e.type === "tree") await storeTree(e.hash);
+    await writeCompressed(ovc, hash, t.compressed);
+  };
+  await storeCommits(ovc, commit, commits, storeTree);
+  return commit;
+}
+
+/**
+ * Stores `fetched` commits parents-first, each after its tree: a stored commit always has its whole
+ * history, so an interrupted fetch can't make the next one stop early.
+ */
+async function storeCommits(
+  ovc: string,
+  head: string,
+  fetched: Map<string, FetchedCommit>,
+  storeTree: (hash: string) => Promise<void>,
+) {
+  // iterative post-order (parents before children): history can be thousands of commits deep
+  const stored = new Set<string>();
+  for (const stack: [string, boolean][] = [[head, false]]; stack.length; ) {
+    const [h, parentsDone] = stack.pop()!;
+    const c = fetched.get(h);
+    if (!c || stored.has(h)) continue;
+    if (!parentsDone) {
+      stack.push([h, true], ...c.parents.map((p): [string, boolean] => [p, false]));
+      continue;
+    }
+    stored.add(h);
+    await storeTree(c.treeHash);
+    if (c.compressed) await writeCompressed(ovc, h, c.compressed);
+    else await writeRaw(ovc, h, c.bytes);
+  }
+}
+
+/**
+ * The commits behind `head` that aren't stored locally, asking the server for whole stretches of
+ * history at a time. Null when the server has no batch endpoint.
+ */
+async function fetchCommitsBatched(ovc: string, remoteUrl: string, head: string, token?: string) {
+  const stop = await localHeads(ovc);
+  const fetched = new Map<string, FetchedCommit>();
+  for (let want = [head]; want.length; ) {
+    const got = await postBatch(remoteUrl, { hashes: want.slice(0, BATCH_OBJECTS), ancestors: true, stop }, token);
+    if (!got) return null;
+    let added = 0;
+    for (const [h, data] of got) {
+      if (fetched.has(h)) continue;
+      if (!data) throw new Error(`commit ${h} is not on the server`);
+      const bytes = inflate(data);
+      if (sha256(bytes) !== h) throw new Error(`object ${h} does not match its hash`);
+      const json = decodeJson(bytes);
+      fetched.set(h, { bytes, compressed: data, treeHash: json.treeHash, parents: parentsOf(json) });
+      added++;
+    }
+    if (!added) throw new Error("the server sent none of the requested commits");
+    const parents = [...fetched.values()].flatMap((c) => c.parents).filter((p) => !fetched.has(p));
+    want = await notStored(ovc, parents);
+  }
+  return fetched;
+}
+
+/**
+ * Every tree under `roots` that isn't stored locally, one directory level at a time.
+ * Null when the server has no batch endpoint.
+ */
+async function fetchTreesBatched(ovc: string, remoteUrl: string, roots: string[], token?: string) {
+  const trees = new Map<string, { compressed: Uint8Array<ArrayBuffer>; entries: Entry[] }>();
+  for (let level = await notStored(ovc, roots); level.length; ) {
+    const got = await fetchCompressed(remoteUrl, level, token);
+    if (!got) return null;
+    const children: string[] = [];
+    for (const h of level) {
+      const compressed = got.get(h)!;
+      const json = decodeJson(inflate(compressed));
+      if (json?.type !== "tree" || !Array.isArray(json.entries) || treeHash(json.entries) !== h) {
+        throw new Error(`object ${h} does not match its hash`);
+      }
+      trees.set(h, { compressed, entries: json.entries });
+      for (const e of json.entries as Entry[]) if (e.type === "tree" && !trees.has(e.hash)) children.push(e.hash);
+    }
+    level = (await notStored(ovc, children)).filter((h) => !trees.has(h));
+  }
+  return trees;
+}
+
+/** fetchHistory against a server without the batch endpoint: one request per object. */
+async function fetchHistoryOneByOne(ovc: string, remoteUrl: string, commit: string, token?: string): Promise<string> {
+  const base = remoteUrl.replace(/\/+$/, "");
   const getObject = async (hash: string, hashOf: (bytes: Uint8Array, json: any) => string) => {
     const res = await get(`${base}/api/objects/${hash}`, token);
     if (!res.ok) throw httpFailure(`fetching object ${hash} failed`, remoteUrl, res.status);
     const bytes = new Uint8Array(await res.arrayBuffer());
-    const json = JSON.parse(new TextDecoder().decode(bytes));
+    const json = decodeJson(bytes);
     if (hashOf(bytes, json) !== hash) throw new Error(`object ${hash} does not match its hash`);
     return { bytes, json };
   };
@@ -215,9 +438,7 @@ export async function fetchHistory(repo: RepoRef, remoteUrl: string, branch = "m
     for (const e of json.entries as Entry[]) if (e.type === "tree") await getTree(e.hash);
     await writeRaw(ovc, hash, bytes);
   };
-  // download missing commits first, then store them parents-first: a stored commit always has its
-  // whole history, so an interrupted fetch can't make the next one stop early
-  const fetched = new Map<string, { bytes: Uint8Array<ArrayBuffer>; treeHash: string; parents: string[] }>();
+  const fetched = new Map<string, FetchedCommit>();
   for (const queue = [commit]; queue.length; ) {
     const h = queue.pop()!;
     if (fetched.has(h) || (await hasObject(ovc, h))) continue;
@@ -226,19 +447,6 @@ export async function fetchHistory(repo: RepoRef, remoteUrl: string, branch = "m
     fetched.set(h, { bytes, treeHash: json.treeHash, parents });
     queue.push(...parents);
   }
-  // iterative post-order (parents before children): history can be thousands of commits deep
-  const stored = new Set<string>();
-  for (const stack: [string, boolean][] = [[commit, false]]; stack.length; ) {
-    const [h, parentsDone] = stack.pop()!;
-    const c = fetched.get(h);
-    if (!c || stored.has(h)) continue;
-    if (!parentsDone) {
-      stack.push([h, true], ...c.parents.map((p): [string, boolean] => [p, false]));
-      continue;
-    }
-    stored.add(h);
-    await getTree(c.treeHash);
-    await writeRaw(ovc, h, c.bytes);
-  }
+  await storeCommits(ovc, commit, fetched, getTree);
   return commit;
 }
