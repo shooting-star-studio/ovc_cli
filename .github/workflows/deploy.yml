@@ -59,7 +59,7 @@ jobs:
         working-directory: shared
       - run: bun test
         timeout-minutes: 10
-      # Server traffic goes through the daemon (ipc.ts): the CLI must not call fetch or the sync functions itself.
+      # Server traffic goes through the daemon (@ovc/shared/core/ipc.ts): the CLI must not call fetch or the sync functions itself.
       - name: CLI talks to the server only through the daemon
         timeout-minutes: 1
         run: |
@@ -70,7 +70,7 @@ jobs:
       # The daemon runs under Node, which is stricter than Bun about import cycles: load its modules there.
       - name: Daemon modules load under Node
         timeout-minutes: 2
-        run: node --input-type=module -e "await import('./src/core/ipc.ts'); await import('@ovc/shared/core/remote-client.ts'); await import('@ovc/shared/storage/sync.ts')"
+        run: node --input-type=module -e "await import('@ovc/shared/core/ipc.ts'); await import('@ovc/shared/core/remote-client.ts'); await import('@ovc/shared/storage/sync.ts')"
 
   server:
     runs-on: ubuntu-24.04
