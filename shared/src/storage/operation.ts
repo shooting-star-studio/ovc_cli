@@ -18,7 +18,7 @@ import {
   type Person,
 } from "./objects.ts";
 import type { Repository } from "./repository.ts";
-import { fetchBlobs, hasAncestor } from "./sync.ts";
+import { downloadBlobs, hasAncestor } from "./sync.ts";
 
 /**
  * A merge or rebase stopped at a conflict, stored in .ovc/OPERATION.json. It's written before the
@@ -100,7 +100,7 @@ async function mergeIO(
     readBlob: async (h) => {
       const held = memory?.blobs.get(h);
       if (held) return held;
-      if (url && !(await hasObject(repo.ovc, h))) await fetchBlobs(repo, url, [h]);
+      if (url && !(await hasObject(repo.ovc, h))) await downloadBlobs(repo, url, [h]);
       return readBlob(repo.ovc, h);
     },
     writeBlob: async (bytes) => {
@@ -114,7 +114,7 @@ async function mergeIO(
 
 async function fetcher(repo: Repository, remote: string | null) {
   const url = remote ? await repo.getRemote(remote) : null;
-  return url ? (hashes: string[]) => fetchBlobs(repo, url, hashes) : undefined;
+  return url ? (hashes: string[]) => downloadBlobs(repo, url, hashes) : undefined;
 }
 
 /**
