@@ -15,7 +15,7 @@ COPY client/package.json ./client/
 COPY server/package.json ./server/
 # bunfig.toml sets the hoisted linker: packages land in /app/node_modules, where both server/src and
 # shared/src find them, and node_modules/@ovc/shared links to /app/shared.
-RUN bun install --production --omit=optional --frozen-lockfile
+RUN bun install --production --omit=optional --frozen-lockfile --ignore-scripts
 COPY shared/src ./shared/src
 COPY server/src ./server/src
 
