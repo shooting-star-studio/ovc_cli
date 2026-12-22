@@ -69,7 +69,9 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install --cask macfuse
 
+      # at the repo root: one install for the whole workspace, with packages hoisted to ./node_modules (bunfig.toml)
       - name: Install (builds fuse-native against libfuse 2 / macFUSE)
+        working-directory: .
         run: |
           bun install --frozen-lockfile
           # fuse-native is an optional dependency, so bun drops it quietly when its build fails: check it's there

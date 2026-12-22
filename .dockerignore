@@ -1,9 +1,14 @@
 # Only these go into the build context (keeps .env, .ovc, node_modules out).
 *
-!client/src
-!server/src
+!package.json
+!bun.lock
+!bunfig.toml
+!patches
+!shared/package.json
+!shared/src
+!client/package.json
 !server/package.json
-!server/bun.lock
+!server/src
 # web (Dockerfile.web): sources only; dependencies and build output are made in the image.
 !web
 web/node_modules

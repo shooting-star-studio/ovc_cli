@@ -1,11 +1,19 @@
 import { existsSync, mkdirSync, renameSync, writeFileSync } from "fs";
 import { createHash } from "crypto";
 import { join } from "path";
-import { EMPTY_HASH } from "./hash.ts";
-import { fetchBlob } from "./remote-client.ts";
-
+import { EMPTY_HASH } from "@ovc/shared/core/hash.ts";
 /** Reads a blob already committed locally, or null. Lets the cache skip the network for those. */
 export type LocalBlobs = (blobId: string) => Promise<Uint8Array | null>;
+
+/**
+ * Downloads one blob from the server. The daemon passes sync.fetchObject, so every server call
+ * stays in sync.ts and this module needs no network code.
+ */
+export type Download = (blobId: string) => Promise<Uint8Array>;
+
+const noDownload: Download = async (blobId) => {
+  throw new Error(`blob ${blobId} is not cached and this store cannot download`);
+};
 
 /** Local cache of remote blobs, keyed by blob ID. Content is never modified here. */
 export class BlobStore {
@@ -13,11 +21,13 @@ export class BlobStore {
   dir: string;
   private inflight = new Map<string, Promise<string>>();
   private local?: LocalBlobs;
+  private download: Download;
 
-  constructor(remote: string, dir: string, local?: LocalBlobs) {
+  constructor(remote: string, dir: string, local?: LocalBlobs, download: Download = noDownload) {
     this.remote = remote;
     this.dir = dir;
     this.local = local;
+    this.download = download;
     mkdirSync(dir, { recursive: true });
   }
 
@@ -60,6 +70,6 @@ export class BlobStore {
     if (blobId === EMPTY_HASH) return new Uint8Array(); // the server may hold the empty tree under it
     const committed = await this.local?.(blobId);
     if (committed) return new Uint8Array(committed);
-    return new Uint8Array(await fetchBlob(this.remote, blobId));
+    return new Uint8Array(await this.download(blobId));
   }
 }

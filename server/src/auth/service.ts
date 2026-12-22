@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { MongoServerError, ObjectId, type Db } from "mongodb";
-import { sha256 } from "../../../client/src/core/hash.ts";
+import { sha256 } from "@ovc/shared/core/hash.ts";
 import {
   collections,
   ensureIndexes,

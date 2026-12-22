@@ -2,11 +2,11 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readCommit } from "../src/storage/objects.ts";
+import { readCommit } from "@ovc/shared/storage/objects.ts";
 import {
   abort, checkoutSide, continueRebase, dryRun, finishMerge, merge, readOperation, rebase, skipRebase,
-} from "../src/storage/operation.ts";
-import { Repository } from "../src/storage/repository.ts";
+} from "@ovc/shared/storage/operation.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
 
 let repo: Repository;
 const put = (p: string, s: string) => Bun.write(join(repo.root, p), s);

@@ -3,7 +3,7 @@ import { mkdirSync, existsSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { installTask, uninstallTask } from "../channels/windows.ts";
-import { FROM_SOURCE, OVC_DIR } from "../core/ipc.ts";
+import { FROM_SOURCE, OVC_DIR } from "@ovc/shared/core/ipc.ts";
 
 /** Argv that runs the daemon. Absolute node path: systemd and launchd start with a bare PATH. */
 export function daemonCommand(): string[] {

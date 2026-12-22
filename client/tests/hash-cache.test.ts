@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtemp, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Repository } from "../src/storage/repository.ts";
+import { Repository } from "@ovc/shared/storage/repository.ts";
 
 test("files with unchanged size and mtime are not re-hashed", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ovc-hash-cache-"));

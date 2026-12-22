@@ -19,7 +19,7 @@ import { promisify } from "util";
 import { isMainThread, parentPort, Worker, workerData } from "worker_threads";
 import type { Checkout, FileNode, Node } from "../core/checkout.ts";
 import { BlobStore } from "../core/store.ts";
-import { localBlobs } from "../storage/objects.ts";
+import { localBlobs } from "@ovc/shared/storage/objects.ts";
 
 // Windows channel: WinFsp (https://winfsp.dev) called through Koffi FFI. Translates WinFsp
 // callbacks into Checkout calls, like fuse.ts does for FUSE. Also holds the rest of the
@@ -29,8 +29,6 @@ import { localBlobs } from "../storage/objects.ts";
 // so callbacks must answer synchronously (WinFsp's STATUS_PENDING needs thread-local state that
 // JS can't reach). The only async step, downloading a blob, runs on a worker thread while the
 // main thread blocks on it.
-
-export const PIPE_PATH = "\\\\.\\pipe\\ovc-daemon";
 
 const DEFAULT_DLL = "C:\\Program Files (x86)\\WinFsp\\bin\\winfsp-x64.dll";
 const FETCH_TIMEOUT_MS = 60_000;
@@ -592,7 +590,9 @@ function startFetcher(remote: string, dir: string, ovc: string) {
 
 if (!isMainThread && workerData?.ovcFetcher) {
   const { remote, dir, ovc, signal } = workerData as { remote: string; dir: string; ovc: string; signal: Int32Array };
-  const store = new BlobStore(remote, dir, localBlobs(ovc));
+  // loaded here, not at the top: sync.ts reaches ipc.ts, which imports this module
+  const sync = import("@ovc/shared/storage/sync.ts");
+  const store = new BlobStore(remote, dir, localBlobs(ovc), async (h) => (await sync).fetchObject(remote, h));
   parentPort!.on("message", async (blobId: string) => {
     let result = 2;
     try {

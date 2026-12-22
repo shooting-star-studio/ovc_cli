@@ -1,9 +1,10 @@
 import { createHash } from "crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "fs";
 import { join } from "path";
-import type { TreeEntry } from "./remote-client.ts";
+import type { TreeEntry } from "@ovc/shared/core/remote-client.ts";
+import type { MountFile } from "@ovc/shared/core/ipc.ts";
 import type { BlobStore } from "./store.ts";
-import type { Update } from "./update.ts";
+import type { Update } from "@ovc/shared/core/update.ts";
 
 // Platform-independent filesystem state for one mount. Channels (FUSE, NFS,
 // WinFsp) translate OS requests into calls on Checkout.
@@ -38,18 +39,6 @@ export interface DirNode {
 }
 
 export type Node = FileNode | DirNode;
-
-/**
- * One file as the CLI needs it to build a commit. `hash` is set for files nobody opened, so they're
- * never read; otherwise `path` is the overlay copy to hash. `mode` is the node's mode as is.
- */
-export interface MountFile {
-  repoPath: string;
-  path: string;
-  size: number;
-  mode: number;
-  hash?: string;
-}
 
 /** A directory with no file anywhere under it. */
 const isEmptyTree = (node: Node): boolean => node.kind === "dir" && [...node.children.values()].every(isEmptyTree);

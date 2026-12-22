@@ -1,19 +1,14 @@
 import { createHash } from "crypto";
-import { homedir } from "os";
 import { join, sep } from "path";
-import { PIPE_PATH } from "../channels/windows.ts";
-import type { MountFile } from "./checkout.ts";
 import type { TreeEntry } from "./remote-client.ts";
 import type { Update } from "./update.ts";
+import { OVC_DIR, RELEASE_DIR } from "./paths.ts";
 
-// Running from source (ovc-dev: bun src/cli/cli.ts, node src/daemon.ts) keeps its own state in ~/.ovc-dev, so it
-// never shares a daemon or mounts with an installed release, which uses ~/.ovc. OVC_HOME overrides both.
-// A release is bundled into .js (daemon) or a compiled binary (CLI), so its module URL doesn't end in .ts.
-export const FROM_SOURCE = import.meta.url.endsWith(".ts");
-export const RELEASE_DIR = join(homedir(), ".ovc");
-export const OVC_DIR = process.env.OVC_HOME || (FROM_SOURCE ? join(homedir(), ".ovc-dev") : RELEASE_DIR);
+// The state folders live in paths.ts (auth-token.ts needs OVC_DIR too); re-exported for the CLI and daemon.
+export { FROM_SOURCE, OVC_DIR, RELEASE_DIR } from "./paths.ts";
 // Windows has no unix sockets for Node/Bun to share, so the daemon listens on a named pipe there. Pipe names are
 // machine-wide: any folder but the release default gets its own pipe, so two daemons never answer for each other.
+export const PIPE_PATH = "\\\\.\\pipe\\ovc-daemon";
 const pipePath = () =>
   OVC_DIR.toLowerCase() === RELEASE_DIR.toLowerCase()
     ? PIPE_PATH
@@ -54,6 +49,18 @@ export type Request =
   // ovc login: checks a token with the server before the CLI saves it
   | { cmd: "whoami"; origin: string; token: string }
   | { cmd: "shutdown" };
+
+/**
+ * One file as the CLI needs it to build a commit. `hash` is set for files nobody opened, so they're
+ * never read; otherwise `path` is the overlay copy to hash. `mode` is the node's mode as is.
+ */
+export interface MountFile {
+  repoPath: string;
+  path: string;
+  size: number;
+  mode: number;
+  hash?: string;
+}
 
 export type Response =
   | { ok: true; mounts?: { remote: string; mountpoint: string }[]; files?: MountFile[]; result?: unknown }

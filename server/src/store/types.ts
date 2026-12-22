@@ -1,4 +1,4 @@
-import type { Commit } from "../../../client/src/storage/objects.ts";
+import type { Commit } from "@ovc/shared/storage/objects.ts";
 
 /**
  * Storage of one repository on the server: content-addressed objects plus branch refs.

@@ -1,8 +1,8 @@
 import { inflateRawSync } from "node:zlib";
-import { isHash, sha256 } from "../../../client/src/core/hash.ts";
-import { treeHash, type Entry, type TreeLoader } from "../../../client/src/core/merkle.ts";
-import { computeFileChanges } from "../../../client/src/storage/changes.ts";
-import { normalizeCommit, type Commit, type FileChange } from "../../../client/src/storage/objects.ts";
+import { isHash, sha256 } from "@ovc/shared/core/hash.ts";
+import { treeHash, type Entry, type TreeLoader } from "@ovc/shared/core/merkle.ts";
+import { computeFileChanges } from "@ovc/shared/storage/changes.ts";
+import { normalizeCommit, type Commit, type FileChange } from "@ovc/shared/storage/objects.ts";
 import type { RepoStore } from "./types.ts";
 
 /** Largest object the server accepts once inflated. */
