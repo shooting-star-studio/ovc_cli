@@ -4,7 +4,8 @@
 #   push a tag v* on main      -> test + build-push-prod -> deploy-prod (image tag = git tag, plus :latest)
 #   Run workflow (Actions tab) -> test + build-push-dev -> deploy-dev   (redeploy without a new commit)
 # Build, pre-pull, and Helm deploy jobs run on the self-hosted runner on the VPS ([self-hosted, ovc-vps]),
-# pushing to localhost:30500 (cluster pods pull from registry.shootingstarslab.tech via registry-pull).
+# pushing to localhost:30500. Pods pull from the same node-local endpoint (chart image.registry), so
+# kubelet never goes through Cloudflare; registry-pull gets an entry for both hosts below.
 # Setup (runner, secrets, environments, verification): docs/ci-cd.md
 name: deploy
 

@@ -15,7 +15,9 @@ imagePullSecrets:
 # ---------------------------------------------------------------- ovc-api
 api:
   image:
-    registry: registry.shootingstarslab.tech   # where the cluster PULLS from
+    # Node-local NodePort of the registry: kubelet pulls straight from the registry pod, not
+    # through Cloudflare. registry-pull must hold an entry for this host (CI's ensure-pull-secret.sh).
+    registry: localhost:30500
     repository: ovc-server
     tag: latest
     pullPolicy: IfNotPresent
@@ -39,7 +41,7 @@ api:
 web:
   enabled: true
   image:
-    registry: registry.shootingstarslab.tech
+    registry: localhost:30500
     repository: ovc-web
     tag: latest
     pullPolicy: IfNotPresent
