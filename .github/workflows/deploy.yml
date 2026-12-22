@@ -1,13 +1,12 @@
 # CI/CD for ovc-api (server/) + web (web/) on the VPS cluster.
-#   pull request               -> test
-#   push to main (merge a PR)  -> test -> deploy dev   (image tag <date>-<commit>)
-#   push a tag v* on main      -> test -> deploy prod  (image tag = the git tag)
-#   Run workflow (Actions tab) -> test -> redeploy dev
-# GitHub secrets REGISTRY_SSH_KEY/_KNOWN_HOSTS/_HOST/_USER and variable REGISTRY_PORT are passed to
-# the scripts as VPS_* (the names they read from .env when run by hand).
-# Deploying runs .claude/skills/vps/scripts/deploy.sh over SSH, the same script used by hand:
-# images are built on the VPS, pushed to its registry, then helm upgrade --atomic (rolls back on failure).
-# Setup (secrets, environments, deploy key): docs/ci-cd.md
+#   pull request               -> test (GitHub-hosted)
+#   push to main (merge a PR)  -> test + build-push-dev -> deploy-dev   (image tag = full commit SHA)
+#   push a tag v* on main      -> test + build-push-prod -> deploy-prod (image tag = git tag, plus :latest)
+#   Run workflow (Actions tab) -> test + build-push-dev -> deploy-dev   (redeploy without a new commit)
+# Build, pre-pull, and Helm deploy jobs run on the self-hosted runner on the VPS ([self-hosted, ovc-vps]),
+# pushing to localhost:30500. Pods pull from the same node-local endpoint (chart image.registry), so
+# kubelet never goes through Cloudflare; registry-pull gets an entry for both hosts below.
+# Setup (runner, secrets, environments, verification): docs/ci-cd.md
 name: deploy
 
 on:
@@ -20,7 +19,12 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
 env:
+  REGISTRY_PUSH: localhost:30500
   BUN_VERSION: "1.4.5"
   NODE_VERSION: "22"
 
@@ -155,35 +159,262 @@ jobs:
               -f deploy/helm/ovc-server/values-$env.yaml >/dev/null
           done
 
-  deploy-dev:
-    needs: [client, server, web, chart]
+  build-push-dev:
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
       github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    concurrency:
+      group: build-push-dev
+      cancel-in-progress: true
+    runs-on: [self-hosted, ovc-vps]
+    timeout-minutes: 60
+    steps:
+      - name: Reset a workspace left sparse by another job
+        run: |
+          if [[ -d .git ]] && { [[ -f .git/info/sparse-checkout ]] \
+              || git ls-files -t 2>/dev/null | grep -q '^S '; }; then
+            echo "::warning::Workspace was left sparse by another job; resetting it"
+            find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          fi
+      - uses: actions/checkout@v4
+        timeout-minutes: 3
+        with:
+          fetch-depth: 1
+      - name: Log in to self-hosted registry
+        env:
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          printf '%s' "$REGISTRY_PASSWORD" \
+            | docker login "${REGISTRY_PUSH}" -u "$REGISTRY_USERNAME" --password-stdin
+      - name: Build and push images (dev)
+        env:
+          BUILD_PARALLELISM: ${{ vars.BUILD_PARALLELISM || '2' }}
+          BUILD_TAG_LATEST: "0"
+          BUILD_CACHE_SUFFIX: -dev
+          IMAGE_TAG: ${{ github.sha }}
+        run: scripts/ci/build-images.sh
+      - name: Verify pushed tags exist in registry
+        env:
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          netrc="$(mktemp)"
+          trap 'rm -f "$netrc"' EXIT
+          chmod 600 "$netrc"
+          printf 'machine %s login %s password %s\n' "${REGISTRY_PUSH%%:*}" "$REGISTRY_USERNAME" "$REGISTRY_PASSWORD" > "$netrc"
+          for name in ovc-server ovc-web; do
+            TAGS=$(curl -fsS --netrc-file "$netrc" \
+              "http://${REGISTRY_PUSH}/v2/${name}/tags/list")
+            echo "${name} tags: ${TAGS}"
+            echo "${TAGS}" | grep -qF "\"${GITHUB_SHA}\"" || {
+              echo "::error::Pushed tag ${GITHUB_SHA} for ${name} not found in registry" >&2
+              exit 1
+            }
+          done
+
+  build-push-prod:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    concurrency:
+      group: build-push-prod
+      cancel-in-progress: true
+    runs-on: [self-hosted, ovc-vps]
+    timeout-minutes: 60
+    steps:
+      - name: Reset a workspace left sparse by another job
+        run: |
+          if [[ -d .git ]] && { [[ -f .git/info/sparse-checkout ]] \
+              || git ls-files -t 2>/dev/null | grep -q '^S '; }; then
+            echo "::warning::Workspace was left sparse by another job; resetting it"
+            find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          fi
+      - uses: actions/checkout@v4
+        timeout-minutes: 3
+        with:
+          fetch-depth: 0
+      # only ship what is already on main (and so already ran on dev)
+      - name: Tag is on main
+        timeout-minutes: 1
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$GITHUB_REF_NAME is not on main; tag a commit that was merged to main"; exit 1; }
+      - name: Log in to self-hosted registry
+        env:
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          printf '%s' "$REGISTRY_PASSWORD" \
+            | docker login "${REGISTRY_PUSH}" -u "$REGISTRY_USERNAME" --password-stdin
+      - name: Build and push images (prod)
+        env:
+          BUILD_PARALLELISM: ${{ vars.BUILD_PARALLELISM || '2' }}
+          BUILD_TAG_LATEST: "1"
+          BUILD_CACHE_SUFFIX: ""
+        run: |
+          IMAGE_TAG="${GITHUB_REF_NAME//\//-}" scripts/ci/build-images.sh
+      - name: Verify pushed tags exist in registry
+        env:
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME//\//-}"
+          netrc="$(mktemp)"
+          trap 'rm -f "$netrc"' EXIT
+          chmod 600 "$netrc"
+          printf 'machine %s login %s password %s\n' "${REGISTRY_PUSH%%:*}" "$REGISTRY_USERNAME" "$REGISTRY_PASSWORD" > "$netrc"
+          for name in ovc-server ovc-web; do
+            TAGS=$(curl -fsS --netrc-file "$netrc" \
+              "http://${REGISTRY_PUSH}/v2/${name}/tags/list")
+            echo "${name} tags: ${TAGS}"
+            for expected in "${TAG}" latest; do
+              echo "${TAGS}" | grep -qF "\"${expected}\"" || {
+                echo "::error::Pushed tag ${expected} for ${name} not found in registry" >&2
+                exit 1
+              }
+            done
+          done
+
+  deploy-dev:
+    needs: [build-push-dev, client, server, web, chart]
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: [self-hosted, ovc-vps]
+    timeout-minutes: 60
     environment:
       name: dev
       url: https://ovc-dev.shootingstarslab.tech
     concurrency: { group: deploy-dev, cancel-in-progress: false }
+    env:
+      NAMESPACE: ovc-server-dev
+      RELEASE: ovc-server-dev
     steps:
+      - name: Reset a workspace left sparse by another job
+        run: |
+          if [[ -d .git ]] && { [[ -f .git/info/sparse-checkout ]] \
+              || git ls-files -t 2>/dev/null | grep -q '^S '; }; then
+            echo "::warning::Workspace was left sparse by another job; resetting it"
+            find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          fi
       - uses: actions/checkout@v4
         timeout-minutes: 3
-      - name: SSH key
-        env:
-          VPS_SSH_KEY: ${{ secrets.REGISTRY_SSH_KEY }}
-          VPS_KNOWN_HOSTS: ${{ secrets.REGISTRY_KNOWN_HOSTS }}
+        with:
+          fetch-depth: 1
+      - name: Check deploy tag
+        id: deploy_guard
         run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
-      - name: deploy.sh dev
-        timeout-minutes: 25
+          set -euo pipefail
+          image="$(kubectl -n "${NAMESPACE}" get deploy ovc-api \
+            -o 'jsonpath={.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
+          deployed="${image##*:}"
+          if [[ -n "${image}" && "${deployed}" == "${GITHUB_SHA}" ]]; then
+            echo "${NAMESPACE} already runs ${deployed}; skipping deploy"
+            echo "skip=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "${NAMESPACE} runs ${deployed:-none}; deploying ${GITHUB_SHA}"
+            echo "skip=false" >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Clean up orphaned pending Helm release
+        if: steps.deploy_guard.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          status="$(helm status "${RELEASE}" --namespace "${NAMESPACE}" -o json 2>/dev/null || true)"
+          if printf '%s' "${status}" | grep -Eq '"status":"pending-(install|upgrade|rollback)"' \
+            && ! pgrep -af '[h]elm' >/dev/null; then
+            deployed_version="$(kubectl -n "${NAMESPACE}" get secrets \
+              -l "owner=helm,name=${RELEASE},status=deployed" \
+              -o 'jsonpath={range .items[*]}{.metadata.labels.version}{"\n"}{end}' \
+              | sort -n | tail -n 1)"
+            pending_path='{range .items[*]}{.metadata.name}{"\t"}'
+            pending_path+='{.metadata.labels.version}{"\t"}{.metadata.labels.status}{"\n"}{end}'
+            pending_info="$(kubectl -n "${NAMESPACE}" get secrets \
+              -l "owner=helm,name=${RELEASE}" -o "jsonpath=${pending_path}" \
+              | awk '$3 ~ /^pending-(install|upgrade|rollback)$/ {print}' \
+              | sort -k2,2n | tail -n 1)"
+            pending_secret="$(printf '%s' "${pending_info}" | cut -f1)"
+            pending_version="$(printf '%s' "${pending_info}" | cut -f2)"
+            pending_status="$(printf '%s' "${pending_info}" | cut -f3)"
+            if [ -n "${pending_secret}" ] && \
+              [[ "${pending_secret}" =~ ^sh\.helm\.release\.v1\.${RELEASE}\.v[0-9]+$ ]] && \
+              [ -n "${deployed_version}" ] && \
+              [ "${pending_version}" -gt "${deployed_version}" ]; then
+              backup_dir="${RUNNER_TEMP}/helm-orphan-backups"
+              mkdir -p "${backup_dir}"
+              backup_file="${backup_dir}/${RELEASE}-v${pending_version}.yaml"
+              kubectl -n "${NAMESPACE}" get secret "${pending_secret}" -o yaml > "${backup_file}"
+              release_data="$(kubectl -n "${NAMESPACE}" get secret "${pending_secret}" \
+                -o 'jsonpath={.data.release}' | base64 -d | base64 -d | gzip -d 2>/dev/null || true)"
+              image_tag="$(printf '%s' "${release_data}" | grep -Eo 'image[^,} ]*tag[^,} ]*' \
+                | head -n 1 || true)"
+              [ -n "${image_tag}" ] || image_tag="unknown"
+              echo "Orphan ${pending_status} revision ${pending_version} carried image ${image_tag}"
+              echo "Deleting orphaned Helm secret ${pending_secret}"
+              kubectl -n "${NAMESPACE}" delete secret "${pending_secret}"
+            else
+              echo "Skipping pending Helm cleanup: pending=${pending_version:-none} deployed=${deployed_version:-none}"
+            fi
+          fi
+      - name: Ensure image pull secret
+        if: steps.deploy_guard.outputs.skip != 'true'
         env:
-          VPS_HOST: ${{ secrets.REGISTRY_HOST }}
-          VPS_USER: ${{ secrets.REGISTRY_USER }}
-          VPS_PORT: ${{ vars.REGISTRY_PORT || '22' }}
-        run: TAG="$(date -u +%Y%m%d-%H%M%S)-${GITHUB_SHA::7}" .claude/skills/vps/scripts/deploy.sh dev
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          scripts/ci/ensure-pull-secret.sh "${NAMESPACE}" registry-pull \
+            "${REGISTRY_PUSH}" registry.shootingstarslab.tech
+      - name: Check ovc-silo secret
+        if: steps.deploy_guard.outputs.skip != 'true'
+        run: |
+          if ! kubectl -n "${NAMESPACE}" get secret ovc-silo >/dev/null 2>&1; then
+            echo "::error::Secret ovc-silo is missing in ${NAMESPACE}. Ask the MinIO admin to run the commands printed by deploy/scripts/setup-silo.sh, then deploy again." >&2
+            exit 1
+          fi
+      - name: Pre-pull release images on their nodes
+        if: steps.deploy_guard.outputs.skip != 'true'
+        timeout-minutes: 30
+        env:
+          PREPULL_BUDGET_SECONDS: "1800"
+        run: |
+          set -euo pipefail
+          scripts/ci/prepull-images.sh run "${NAMESPACE}" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            deploy/helm/ovc-server \
+            -f deploy/helm/ovc-server/values-dev.yaml \
+            --set-string api.image.tag="${GITHUB_SHA}" \
+            --set-string web.image.tag="${GITHUB_SHA}"
+      - name: Deploy with Helm
+        if: steps.deploy_guard.outputs.skip != 'true'
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          helm upgrade --install "${RELEASE}" deploy/helm/ovc-server \
+            -n "${NAMESPACE}" --create-namespace \
+            -f deploy/helm/ovc-server/values-dev.yaml \
+            --set-string api.image.tag="${GITHUB_SHA}" \
+            --set-string web.image.tag="${GITHUB_SHA}" \
+            --atomic --wait --timeout 20m
+      - name: Remove pre-pull pods
+        if: always() && steps.deploy_guard.outputs.skip != 'true'
+        run: scripts/ci/prepull-images.sh cleanup "${NAMESPACE}"
+      - name: Health checks
+        if: steps.deploy_guard.outputs.skip != 'true'
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          kubectl -n "${NAMESPACE}" rollout status statefulset/mongodb --timeout=2m >/dev/null
+          kubectl -n "${NAMESPACE}" rollout status deploy/ovc-api --timeout=2m >/dev/null
+          kubectl -n "${NAMESPACE}" exec deploy/ovc-api -c api -- bun -e '
+            const r = await fetch("http://127.0.0.1:3000/healthz");
+            console.log("    ovc-api /healthz:", r.status, (await r.text()).slice(0, 200));
+            if (!r.ok) process.exit(1);'
+          if kubectl -n "${NAMESPACE}" get deploy web >/dev/null 2>&1; then
+            kubectl -n "${NAMESPACE}" rollout status deploy/web --timeout=2m >/dev/null
+            kubectl -n "${NAMESPACE}" exec deploy/web -c web -- node -e '
+              fetch("http://127.0.0.1:" + (process.env.PORT || 3000) + "/login")
+                .then(r => { console.log("    web /login:", r.status); if (!r.ok) process.exit(1); })
+                .catch(e => { console.error("    web /login failed:", e.message); process.exit(1); });'
+          fi
       - name: Public check
         timeout-minutes: 2
         run: |
@@ -191,15 +422,25 @@ jobs:
           curl -sf --max-time 20 --retry 3 --retry-all-errors -o /dev/null -w "web: %{http_code}\n" https://ovc-dev.shootingstarslab.tech/login
 
   deploy-prod:
-    needs: [client, server, web, chart]
+    needs: [build-push-prod, client, server, web, chart]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    runs-on: [self-hosted, ovc-vps]
+    timeout-minutes: 75
     environment:
       name: prod
       url: https://ovc.shootingstarslab.tech
     concurrency: { group: deploy-prod, cancel-in-progress: false }
+    env:
+      NAMESPACE: ovc-server-prod
+      RELEASE: ovc-server-prod
     steps:
+      - name: Reset a workspace left sparse by another job
+        run: |
+          if [[ -d .git ]] && { [[ -f .git/info/sparse-checkout ]] \
+              || git ls-files -t 2>/dev/null | grep -q '^S '; }; then
+            echo "::warning::Workspace was left sparse by another job; resetting it"
+            find . -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+          fi
       - uses: actions/checkout@v4
         timeout-minutes: 3
         with: { fetch-depth: 0 }
@@ -209,22 +450,122 @@ jobs:
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
             || { echo "::error::$GITHUB_REF_NAME is not on main; tag a commit that was merged to main"; exit 1; }
-      - name: SSH key
-        env:
-          VPS_SSH_KEY: ${{ secrets.REGISTRY_SSH_KEY }}
-          VPS_KNOWN_HOSTS: ${{ secrets.REGISTRY_KNOWN_HOSTS }}
+      - name: Check deploy tag
+        id: deploy_guard
         run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
-      - name: deploy.sh prod
-        timeout-minutes: 25
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME//\//-}"
+          image="$(kubectl -n "${NAMESPACE}" get deploy ovc-api \
+            -o 'jsonpath={.spec.template.spec.containers[0].image}' 2>/dev/null || true)"
+          deployed="${image##*:}"
+          if [[ -n "${image}" && "${deployed}" == "${TAG}" ]]; then
+            echo "${NAMESPACE} already runs ${deployed}; skipping deploy"
+            echo "skip=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "${NAMESPACE} runs ${deployed:-none}; deploying ${TAG}"
+            echo "skip=false" >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Clean up orphaned pending Helm release
+        if: steps.deploy_guard.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          status="$(helm status "${RELEASE}" --namespace "${NAMESPACE}" -o json 2>/dev/null || true)"
+          if printf '%s' "${status}" | grep -Eq '"status":"pending-(install|upgrade|rollback)"' \
+            && ! pgrep -af '[h]elm' >/dev/null; then
+            deployed_version="$(kubectl -n "${NAMESPACE}" get secrets \
+              -l "owner=helm,name=${RELEASE},status=deployed" \
+              -o 'jsonpath={range .items[*]}{.metadata.labels.version}{"\n"}{end}' \
+              | sort -n | tail -n 1)"
+            pending_path='{range .items[*]}{.metadata.name}{"\t"}'
+            pending_path+='{.metadata.labels.version}{"\t"}{.metadata.labels.status}{"\n"}{end}'
+            pending_info="$(kubectl -n "${NAMESPACE}" get secrets \
+              -l "owner=helm,name=${RELEASE}" -o "jsonpath=${pending_path}" \
+              | awk '$3 ~ /^pending-(install|upgrade|rollback)$/ {print}' \
+              | sort -k2,2n | tail -n 1)"
+            pending_secret="$(printf '%s' "${pending_info}" | cut -f1)"
+            pending_version="$(printf '%s' "${pending_info}" | cut -f2)"
+            pending_status="$(printf '%s' "${pending_info}" | cut -f3)"
+            if [ -n "${pending_secret}" ] && \
+              [[ "${pending_secret}" =~ ^sh\.helm\.release\.v1\.${RELEASE}\.v[0-9]+$ ]] && \
+              [ -n "${deployed_version}" ] && \
+              [ "${pending_version}" -gt "${deployed_version}" ]; then
+              backup_dir="${RUNNER_TEMP}/helm-orphan-backups"
+              mkdir -p "${backup_dir}"
+              backup_file="${backup_dir}/${RELEASE}-v${pending_version}.yaml"
+              kubectl -n "${NAMESPACE}" get secret "${pending_secret}" -o yaml > "${backup_file}"
+              release_data="$(kubectl -n "${NAMESPACE}" get secret "${pending_secret}" \
+                -o 'jsonpath={.data.release}' | base64 -d | base64 -d | gzip -d 2>/dev/null || true)"
+              image_tag="$(printf '%s' "${release_data}" | grep -Eo 'image[^,} ]*tag[^,} ]*' \
+                | head -n 1 || true)"
+              [ -n "${image_tag}" ] || image_tag="unknown"
+              echo "Orphan ${pending_status} revision ${pending_version} carried image ${image_tag}"
+              echo "Deleting orphaned Helm secret ${pending_secret}"
+              kubectl -n "${NAMESPACE}" delete secret "${pending_secret}"
+            else
+              echo "Skipping pending Helm cleanup: pending=${pending_version:-none} deployed=${deployed_version:-none}"
+            fi
+          fi
+      - name: Ensure image pull secret
+        if: steps.deploy_guard.outputs.skip != 'true'
         env:
-          VPS_HOST: ${{ secrets.REGISTRY_HOST }}
-          VPS_USER: ${{ secrets.REGISTRY_USER }}
-          VPS_PORT: ${{ vars.REGISTRY_PORT || '22' }}
-          CONFIRM_PROD: "yes" # the tag is the confirmation
-        run: TAG="${GITHUB_REF_NAME//\//-}" .claude/skills/vps/scripts/deploy.sh prod
+          REGISTRY_USERNAME: ${{ secrets.REGISTRY_USERNAME }}
+          REGISTRY_PASSWORD: ${{ secrets.REGISTRY_PASSWORD }}
+        run: |
+          scripts/ci/ensure-pull-secret.sh "${NAMESPACE}" registry-pull \
+            "${REGISTRY_PUSH}" registry.shootingstarslab.tech
+      - name: Check ovc-silo secret
+        if: steps.deploy_guard.outputs.skip != 'true'
+        run: |
+          if ! kubectl -n "${NAMESPACE}" get secret ovc-silo >/dev/null 2>&1; then
+            echo "::error::Secret ovc-silo is missing in ${NAMESPACE}. Ask the MinIO admin to run the commands printed by deploy/scripts/setup-silo.sh, then deploy again." >&2
+            exit 1
+          fi
+      - name: Pre-pull release images on their nodes
+        if: steps.deploy_guard.outputs.skip != 'true'
+        timeout-minutes: 40
+        env:
+          PREPULL_BUDGET_SECONDS: "2400"
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME//\//-}"
+          scripts/ci/prepull-images.sh run "${NAMESPACE}" "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            deploy/helm/ovc-server \
+            -f deploy/helm/ovc-server/values-prod.yaml \
+            --set-string api.image.tag="${TAG}" \
+            --set-string web.image.tag="${TAG}"
+      - name: Deploy with Helm
+        if: steps.deploy_guard.outputs.skip != 'true'
+        timeout-minutes: 25
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME//\//-}"
+          helm upgrade --install "${RELEASE}" deploy/helm/ovc-server \
+            -n "${NAMESPACE}" --create-namespace \
+            -f deploy/helm/ovc-server/values-prod.yaml \
+            --set-string api.image.tag="${TAG}" \
+            --set-string web.image.tag="${TAG}" \
+            --atomic --wait --timeout 20m
+      - name: Remove pre-pull pods
+        if: always() && steps.deploy_guard.outputs.skip != 'true'
+        run: scripts/ci/prepull-images.sh cleanup "${NAMESPACE}"
+      - name: Health checks
+        if: steps.deploy_guard.outputs.skip != 'true'
+        timeout-minutes: 5
+        run: |
+          set -euo pipefail
+          kubectl -n "${NAMESPACE}" rollout status statefulset/mongodb --timeout=2m >/dev/null
+          kubectl -n "${NAMESPACE}" rollout status deploy/ovc-api --timeout=2m >/dev/null
+          kubectl -n "${NAMESPACE}" exec deploy/ovc-api -c api -- bun -e '
+            const r = await fetch("http://127.0.0.1:3000/healthz");
+            console.log("    ovc-api /healthz:", r.status, (await r.text()).slice(0, 200));
+            if (!r.ok) process.exit(1);'
+          if kubectl -n "${NAMESPACE}" get deploy web >/dev/null 2>&1; then
+            kubectl -n "${NAMESPACE}" rollout status deploy/web --timeout=2m >/dev/null
+            kubectl -n "${NAMESPACE}" exec deploy/web -c web -- node -e '
+              fetch("http://127.0.0.1:" + (process.env.PORT || 3000) + "/login")
+                .then(r => { console.log("    web /login:", r.status); if (!r.ok) process.exit(1); })
+                .catch(e => { console.error("    web /login failed:", e.message); process.exit(1); });'
+          fi
       - name: Public check
         timeout-minutes: 2
         run: |

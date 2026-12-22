@@ -87,7 +87,8 @@ for that case only.
 - No StorageClass. The chart creates a static hostPath PV pinned to `vps-8958`
   for MongoDB: `/mnt/ovc-server-<env>-mongo`. Backups go to
   `/mnt/ovc-server-<env>-backup` (`mongo/<date>/` x7, `objects/` mirror).
-- Pods pull images as `registry.shootingstarslab.tech/<image>:<tag>` with the
+- Pods pull images as `localhost:30500/<image>:<tag>` (node-local registry NodePort,
+  not through Cloudflare; works on both nodes) with the
   `registry-pull` imagePullSecret, copied once from namespace `ats-core-dev`.
 - Chart-generated Secrets `ovc-mongo` (root + app user, `MONGO_URL`) and
   `ovc-api` (`OVC_PROXY_SECRET`, shared by ovc-api and web: the API accepts web

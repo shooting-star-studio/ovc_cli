@@ -95,6 +95,17 @@ if ! kubectl -n "$NS" get secret registry-pull >/dev/null 2>&1; then
   kubectl -n "$NS" create secret generic registry-pull \
     --type=kubernetes.io/dockerconfigjson --from-file=.dockerconfigjson="$tmp" >/dev/null
 fi
+# The chart pulls from $PUSH (node-local), so registry-pull needs that host too. Merge it in
+# from the docker login this host pushed with (same as CI's ensure-pull-secret.sh).
+if ! kubectl -n "$NS" get secret registry-pull -o jsonpath='{.data.\.dockerconfigjson}' \
+    | base64 -d | jq -e --arg h "$PUSH" '.auths[$h]' >/dev/null; then
+  echo "    adding $PUSH to registry-pull"
+  tmp2="$(mktemp)"; chmod 600 "$tmp2"; trap 'rm -f "${tmp:-}" "$tmp2"' EXIT
+  kubectl -n "$NS" get secret registry-pull -o jsonpath='{.data.\.dockerconfigjson}' | base64 -d \
+    | jq -c --arg h "$PUSH" --slurpfile d ~/.docker/config.json '.auths[$h] = $d[0].auths[$h]' > "$tmp2"
+  kubectl -n "$NS" create secret generic registry-pull --type=kubernetes.io/dockerconfigjson \
+    --from-file=.dockerconfigjson="$tmp2" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+fi
 if ! kubectl -n "$NS" get secret ovc-silo >/dev/null 2>&1; then
   echo "ERROR: Secret ovc-silo is missing in $NS. Ask the MinIO admin to run the" >&2
   echo "       commands printed by deploy/scripts/setup-silo.sh, then deploy again." >&2

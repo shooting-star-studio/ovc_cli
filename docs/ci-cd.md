@@ -1,83 +1,93 @@
 # CI/CD
 
-Workflow: [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml). Runs on GitHub-hosted runners. Nothing is installed on the VPS.
+Workflow: [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml). Tests run on GitHub-hosted runners; image builds, registry pushes, pre-pulls, and Helm deploys run on a self-hosted runner on the VPS (`[self-hosted, ovc-vps]`).
 
 | Event | Jobs |
 |---|---|
 | Pull request | `client`, `server`, `web`, `chart` (tests only) |
-| Push to `main` (merging a PR) | the four tests → `deploy-dev`, image tag `<UTC date>-<commit>` |
-| Push a tag `v*` (e.g. `v0.3.0`) | the four tests → `deploy-prod`, image tag = the git tag. The tag must point at a commit on `main`. |
-| Actions → deploy → Run workflow | the four tests → `deploy-dev` (redeploy without a new commit) |
+| Push to `main` (merging a PR) | tests + `build-push-dev` (parallel) → `deploy-dev`, image tag = full commit SHA (`${GITHUB_SHA}`), no `:latest` |
+| Push a tag `v*` (e.g. `v0.3.0`) | tests + `build-push-prod` (parallel) → `deploy-prod`, image tag = git tag (slashes replaced with `-`), also pushes `:latest`. Tag must be on `main`. |
+| Actions → deploy → Run workflow | tests + `build-push-dev` (parallel) → `deploy-dev` (re-runs checks; skips deploy if the same SHA is already live) |
 
 So a commit reaches dev when it is merged, and prod only when you tag it.
 A GitHub release (`release.yml`) creates a `v*` tag too, so publishing a CLI release also deploys prod.
 
-What each job checks:
+What each test job checks:
 
 - **client**: `bun check` and `bun test`, with libfuse so the mount tests build fuse-native. It also imports the daemon's modules under Node, because Node is stricter than Bun about import cycles.
 - **server**: `bun test` against a throwaway MongoDB and MinIO started inside the job.
 - **web**: `npm ci`, `tsc --noEmit` and `next build`.
 - **chart**: `helm lint` and `helm template` with the dev and prod values.
 
-Each deploy job SSHes to the VPS and runs [`.claude/skills/vps/scripts/deploy.sh`](../.claude/skills/vps/scripts/deploy.sh), the same script used by hand:
-- It uploads the source, builds both images on the VPS, pushes them to `localhost:30500`, then runs `helm upgrade --atomic`. If the new pods don't become Ready, helm puts the previous version back.
-- Deploys of one environment never overlap.
+What the build and deploy jobs do (`scripts/ci/`):
 
-Pull requests from forks get no secrets and never deploy.
+- **build-push-dev / build-push-prod**: build `ovc-server` and `ovc-web` with Docker Buildx and a persistent cache (`~/.cache/ovc-buildx-dev` for dev, `~/.cache/ovc-buildx` for prod), push to `localhost:30500`, and verify the pushed tags via the registry HTTP API.
+- **deploy-dev / deploy-prod**: skip if the live `deploy/ovc-api` already runs the target tag (still runs public endpoint checks), ensure `registry-pull` secret exists, verify `ovc-silo` secret exists, pre-pull release images onto their nodes (`scripts/ci/prepull-images.sh`), run `helm upgrade --install --atomic --wait --timeout 20m` (release name matches namespace: `ovc-server-dev` / `ovc-server-prod`), and verify rollout + in-pod `/healthz` and `/login`.
+- Concurrency: `deploy-dev` and `deploy-prod` both use `cancel-in-progress: false` and clean up orphaned `pending-*` Helm secrets before upgrading (so a cancelled `main` run can never leave dev or prod stuck in `pending-upgrade`).
 
-## One-time setup
+Pull requests from forks get no secrets and never deploy. Manual SSH deploys remain available via [`.claude/skills/vps/scripts/deploy.sh`](../.claude/skills/vps/scripts/deploy.sh).
 
-You need admin on `shooting-star-studio/ovc_cli` for the GitHub steps. Run everything from the repo root on a machine that can already reach the VPS (it has the `.env` with `VPS_*`).
+## One-time setup: self-hosted runner
 
-### 1. A deploy key just for GitHub
+Prerequisites on the VPS: Docker (running), `kubectl` configured for the cluster, `helm`, and Python 3 with system-wide PyYAML (`sudo apt-get install -y python3-yaml`, because `scripts/ci/prepull-images.sh` runs `python3 -I prepull-plan.py` which ignores user site-packages).
 
-Use a separate key so it can be revoked without touching your own:
+1. Download and extract the GitHub Actions runner:
 
-```bash
-ssh-keygen -t ed25519 -f ~/.ssh/ovc_github_deploy -N "" -C ovc-github-deploy
-```
+   ```bash
+   mkdir -p ~/actions-runner && cd ~/actions-runner
+   curl -o actions-runner-linux-x64-2.321.0.tar.gz \
+     -L https://github.com/actions/runner/releases/download/v2.321.0/actions-runner-linux-x64-2.321.0.tar.gz
+   tar xzf ./actions-runner-linux-x64-2.321.0.tar.gz
+   ```
 
-```bash
-(set -a; source .env; ssh-copy-id -i ~/.ssh/ovc_github_deploy.pub -p "${VPS_PORT:-22}" "$VPS_USER@$VPS_HOST")
-```
+2. Configure the runner with labels `self-hosted,ovc-vps` (get `<REGISTRATION_TOKEN>` from repo **Settings → Actions → Runners → New self-hosted runner**):
 
-### 2. Secrets
+   ```bash
+   ./config.sh \
+     --url https://github.com/shooting-star-studio/ovc_cli \
+     --token <REGISTRATION_TOKEN> \
+     --name ovc-vps-runner-1 \
+     --labels self-hosted,ovc-vps \
+     --work _work
+   ```
 
-GitHub names: `REGISTRY_SSH_KEY`, `REGISTRY_KNOWN_HOSTS`, `REGISTRY_HOST`, `REGISTRY_USER`, and variable `REGISTRY_PORT`. The workflow hands them to the scripts as `VPS_*`.
+3. Install and start as a systemd service:
 
-These commands read the values from files or `.env`, so none of them is printed:
+   ```bash
+   sudo ./svc.sh install
+   sudo ./svc.sh start
+   sudo ./svc.sh status
+   ```
 
-```bash
-gh secret set REGISTRY_SSH_KEY < ~/.ssh/ovc_github_deploy
-```
+4. Confirm the runner appears as **Idle** in GitHub **Settings → Actions → Runners**.
 
-```bash
-(set -a; source .env; ssh-keyscan -p "${VPS_PORT:-22}" "$VPS_HOST" 2>/dev/null | gh secret set REGISTRY_KNOWN_HOSTS)
-```
+## Secrets and variables
 
-```bash
-(set -a; source .env; printf %s "$VPS_HOST" | gh secret set REGISTRY_HOST; printf %s "$VPS_USER" | gh secret set REGISTRY_USER)
-```
+### Required for `deploy.yml`
 
-Only if SSH is not on port 22:
+- `REGISTRY_USERNAME` — registry user for `localhost:30500` (and `registry-pull` secret creation).
+- `REGISTRY_PASSWORD` — registry password.
+- Optional variable: `BUILD_PARALLELISM` (defaults to `2`).
 
-```bash
-(set -a; source .env; gh variable set REGISTRY_PORT --body "${VPS_PORT:-22}")
-```
+### No longer used by `deploy.yml`
 
-### 3. Environments
+The deploy workflow no longer uses SSH, so these are unused by `deploy.yml`:
 
-GitHub creates `dev` and `prod` by itself the first time a deploy job uses them, so this step is optional and needs admin. Neither needs reviewers: merging is the gate for dev, the tag is the gate for prod. To create them ahead of time:
+- Secrets: `REGISTRY_SSH_KEY`, `REGISTRY_KNOWN_HOSTS`, `REGISTRY_HOST`, `REGISTRY_USER`
+- Variable: `REGISTRY_PORT`
+
+> **Note:** [`.github/workflows/release.yml`](../.github/workflows/release.yml) still uses these SSH secrets and `REGISTRY_PORT` to publish CLI releases to SILO (`deploy/scripts/publish-release.sh`). Do not delete them until `release.yml` is migrated off SSH.
+
+### Environments
+
+GitHub creates `dev` and `prod` automatically on first deploy. To create them ahead of time:
 
 ```bash
 gh api -X PUT repos/shooting-star-studio/ovc_cli/environments/dev >/dev/null
-```
-
-```bash
 gh api -X PUT repos/shooting-star-studio/ovc_cli/environments/prod >/dev/null
 ```
 
-Optional, for a second gate before prod: Settings → Environments → `prod` → Required reviewers.
+Optional, for a second gate before prod: **Settings → Environments → `prod` → Required reviewers**.
 
 ### After the first prod deploy
 
@@ -87,9 +97,17 @@ Prod has sign-up closed. Create the first account inside an api pod, then type t
 .claude/skills/vps/scripts/run.sh 'kubectl -n ovc-server-prod exec -it deploy/ovc-api -c api -- bun server/src/admin.ts create-user <username> <email>'
 ```
 
-### 4. Files the workflow needs in git
+## Verification
 
-`.claude/skills/vps/` (the deploy scripts), `deploy/`, `Dockerfile.server`, `Dockerfile.web`, `.dockerignore`, `web/`, `server/` and `client/`. Never commit `.env`; `.gitignore` already excludes it.
+1. **Scripts locally on the VPS (as the runner user):**
+   - Log in to `localhost:30500` with `docker login --password-stdin`.
+   - Run `REGISTRY_PUSH=localhost:30500 GITHUB_SHA=$(git rev-parse HEAD) GITHUB_RUN_ID=test-001 GITHUB_RUN_ATTEMPT=1 scripts/ci/build-images.sh` and confirm tags exist via `/v2/ovc-server/tags/list` and `/v2/ovc-web/tags/list`.
+   - Run `PREPULL_DRY_RUN=1 scripts/ci/prepull-images.sh run ovc-server-dev test-run-001 deploy/helm/ovc-server -f deploy/helm/ovc-server/values-dev.yaml --set-string api.image.tag=$(git rev-parse HEAD) --set-string web.image.tag=$(git rev-parse HEAD)` to confirm rendered pre-pull pods without creating them.
+2. **Pull request:** confirm only `client`, `server`, `web`, and `chart` run; build/deploy jobs stay skipped.
+3. **Dev deploy (merge to `main`):** confirm `build-push-dev` and `deploy-dev` run on `[self-hosted, ovc-vps]`, `deploy/ovc-api` runs `<registry>/ovc-server:<SHA>`, and `https://ovc-api-dev.shootingstarslab.tech/healthz` + `https://ovc-dev.shootingstarslab.tech/login` return 200.
+4. **Deploy guard:** re-run the workflow on the same commit and confirm `deploy-dev` skips pre-pull/Helm while still running public checks.
+5. **Prod deploy (tag `v*` on `main`):** confirm `build-push-prod` pushes `<tag>` and `:latest`, the tag-on-main check passes, `deploy/ovc-api` in `ovc-server-prod` runs `<registry>/ovc-server:<tag>`, and prod endpoints return 200.
+6. **Cache growth:** periodically check `du -sh ~/.cache/ovc-buildx*` on the VPS.
 
 ## Day to day
 
@@ -99,7 +117,7 @@ Prod has sign-up closed. Create the first account inside an api pod, then type t
   git switch main && git pull && git tag v0.3.0 && git push origin v0.3.0
   ```
   The run shows under Actions → deploy. If a test fails, nothing is deployed.
-- **Redeploy dev without a new commit:** Actions → deploy → Run workflow.
+- **Re-run checks (skips deploy if same SHA is live):** Actions → deploy → Run workflow.
 - **Roll back:**
   ```bash
   .claude/skills/vps/scripts/rollback.sh prod
@@ -108,8 +126,8 @@ Prod has sign-up closed. Create the first account inside an api pod, then type t
 
 ## Security notes
 
-- `VPS_USER` is the account `deploy.sh` already uses (root on the shared host). Anyone who can merge to `main` or push a `v*` tag can deploy, and so run commands there. Protect `main` (require a pull request) and limit who may create `v*` tags (Settings → Rules → Rulesets → tag rule).
-- To revoke CI access, delete the `ovc-github-deploy` line from the VPS user's `~/.ssh/authorized_keys` and delete the `REGISTRY_SSH_KEY` secret.
+- Anyone who can merge to `main` or push a `v*` tag triggers jobs on the self-hosted VPS runner (which has Docker, `kubectl`, and `helm` access). Protect `main` (require a pull request) and limit who may create `v*` tags (**Settings → Rules → Rulesets → tag rule**).
+- Never commit `.env`; `.gitignore` already excludes it.
 
 ## CLI releases on SILO
 
@@ -131,4 +149,4 @@ One-time setup, by the MinIO admin on the VPS. It creates the bucket (anonymous 
 .claude/skills/vps/scripts/run.sh 'bash /root/setup-releases-in-pod.sh; rm -f /root/setup-releases-in-pod.sh'
 ```
 
-Then deploy dev (merge to `main`) so the Ingress exists. The workflow uses the same `REGISTRY_*` secrets as the deploy jobs.
+Then deploy dev (merge to `main`) so the Ingress exists. The workflow uses the `REGISTRY_SSH_*` secrets and `REGISTRY_PORT` variable.
