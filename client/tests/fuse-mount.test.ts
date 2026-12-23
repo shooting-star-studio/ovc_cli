@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { accessSync, chmodSync, constants, existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -13,9 +13,11 @@ const canMount = process.platform === "linux" && existsSync("/dev/fuse") && proc
 const TIMEOUT_MS = 20_000;
 
 type Send = (req: Request) => Promise<Response>;
+/** Runs the real CLI against the test's daemon; resolves with its exit code. */
+type Cli = (...args: string[]) => Promise<number>;
 
 /** Runs `fn` with a daemon of its own, and stops it (which unmounts) afterwards. */
-async function withDaemon(fn: (send: Send, mountpoint: string) => Promise<void>) {
+async function withDaemon(fn: (send: Send, mountpoint: string, cli: Cli) => Promise<void>) {
   const dir = mkdtempSync(join(tmpdir(), "ovc-fuse-"));
   const mountpoint = join(dir, "mnt");
   const sock = join(dir, "home", "daemon.sock");
@@ -32,10 +34,17 @@ async function withDaemon(fn: (send: Send, mountpoint: string) => Promise<void>)
       s.on("end", () => resolve(JSON.parse(buf)));
       s.on("error", reject);
     });
+  const cli: Cli = (...args) =>
+    Bun.spawn(["bun", join(import.meta.dir, "../src/cli/cli.ts"), ...args], {
+      cwd: dir,
+      env: { ...process.env, OVC_HOME: join(dir, "home"), OVC_CHANNEL: "" },
+      stdio: ["ignore", "ignore", "ignore"],
+    }).exited;
   try {
     for (let i = 0; i < 100 && !existsSync(sock); i++) await Bun.sleep(50);
-    await fn(send, mountpoint);
+    await fn(send, mountpoint, cli);
   } finally {
+    await cli("daemon", "stop"); // also one that a test started through the CLI
     daemon.kill("SIGTERM");
     await exited;
     rmSync(dir, { recursive: true, force: true });
@@ -109,3 +118,32 @@ test.skipIf(!canMount)("an update is visible as soon as the daemon replies", asy
     server.stop(true);
   }
 }, TIMEOUT_MS);
+
+/** Mounts five folders with one uncommitted file each; more mounts make an early return easier to see. */
+async function mountFive(send: Send, base: string) {
+  const files: string[] = [];
+  for (let i = 0; i < 5; i++) {
+    const mountpoint = `${base}${i}`;
+    expect(await send({ cmd: "mount", remote: "http://unused.invalid", mountpoint, entries: [] })).toEqual({ ok: true });
+    files.push(join(mountpoint, "edit.txt"));
+    writeFileSync(files[i]!, `edit ${i}\n`);
+  }
+  return files;
+}
+
+test.skipIf(!canMount)("daemon restart returns with every mount back", () =>
+  withDaemon(async (send, mountpoint, cli) => {
+    const files = await mountFive(send, mountpoint);
+    expect(await cli("daemon", "restart")).toBe(0);
+    expect(files.map((f) => existsSync(f))).toEqual(files.map(() => true));
+    expect(readFileSync(files[4]!, "utf8")).toBe("edit 4\n");
+  }), TIMEOUT_MS);
+
+test.skipIf(!canMount)("daemon stop returns with everything unmounted", () =>
+  withDaemon(async (send, mountpoint, cli) => {
+    const files = await mountFive(send, mountpoint);
+    expect(await cli("daemon", "stop")).toBe(0);
+    expect(files.map((f) => existsSync(f))).toEqual(files.map(() => false)); // the empty folders underneath
+    expect(await cli("daemon", "restart")).toBe(0); // the edits survive
+    expect(files.map((f) => existsSync(f))).toEqual(files.map(() => true));
+  }), TIMEOUT_MS);
