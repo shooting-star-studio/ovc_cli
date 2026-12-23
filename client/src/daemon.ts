@@ -27,6 +27,12 @@ interface Mount {
 
 const mounts = new Map<string, Mount>(); // key: mountpoint
 const MOUNT_TIMEOUT_MS = 15_000;
+// Linux: how long the kernel may reuse a file's name, size and mode without asking the daemon. It isn't told when a
+// pull changes files, and cuts reads off at the old size until this runs out, so "update" waits it out before replying.
+// 0 needs no wait but makes `ls -lR` about 25x slower. shortcut: a program reading during the pull can still get
+// old sizes for this long; closing that needs cache invalidation, which fuse-native doesn't expose.
+const KERNEL_CACHE_S = 0.2;
+const KERNEL_CACHE_WAIT_MS = KERNEL_CACHE_S * 1000 + 50;
 
 // Mounts to bring back when the daemon starts. Shutdown leaves it alone; only `ovc rm` removes an entry.
 const MOUNTS_PATH = join(OVC_DIR, "mounts.json");
@@ -102,8 +108,17 @@ async function handleMount(remote: string, mountpoint: string, entries?: TreeEnt
     process.platform === "darwin"
       ? new Fuse(mountpoint, macosOps(checkout), macosMountOptions(mountpoint))
       : // nonEmpty: libfuse 2 refuses a folder with files in it, and `remote add origin` mounts over the
-        // folder's own files (which stay underneath, so every later remount needs it too)
-        new Fuse(mountpoint, fuseOps(checkout), { force: true, mkdir: true, nonEmpty: true });
+        // folder's own files (which stay underneath, so every later remount needs it too).
+        // defaultPermissions (a flag, though typed as a string): the kernel checks file modes; without it
+        // access(2), so `[ -x file ]`, always succeeds
+        new Fuse(mountpoint, fuseOps(checkout), {
+          force: true,
+          mkdir: true,
+          nonEmpty: true,
+          defaultPermissions: "true",
+          entryTimeout: KERNEL_CACHE_S,
+          attrTimeout: KERNEL_CACHE_S,
+        });
   return new Promise((resolve) => {
     // fuse-native never calls back when the native mount fails (seen with macFUSE/FSKit),
     // so give up after a while instead of leaving `ovc clone` hanging.
@@ -159,6 +174,9 @@ async function handle(req: Request): Promise<Response> {
       const mount = mounts.get(req.mountpoint);
       if (!mount) return { ok: false, error: `not mounted: ${req.mountpoint}` };
       mount.checkout.applyUpdate(req.update);
+      if (process.platform === "linux" && mount.fuse && req.update.deletes.length + req.update.writes.length > 0) {
+        await new Promise((resolve) => setTimeout(resolve, KERNEL_CACHE_WAIT_MS));
+      }
       return { ok: true };
     }
     case "committed": {
