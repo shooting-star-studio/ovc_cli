@@ -138,6 +138,21 @@ async function ensureDaemon() {
 }
 
 /**
+ * Stops the daemon, if one is running, and waits until it has unmounted everything. It replies to `shutdown`
+ * first and drops its socket last.
+ */
+async function stopDaemon() {
+  const res = await send({ cmd: "shutdown" }).catch(() => null);
+  if (!res) return;
+  if (!res.ok) throw new Error(res.error);
+  for (let i = 0; i < 200; i++) {
+    if (!(await socketExists())) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("daemon did not stop in time; its folders may still be mounted");
+}
+
+/**
  * Sends a server request through the daemon, starting it if needed: the CLI never talks HTTP
  * itself. Resolves with the daemon's result, or throws its error message.
  */
@@ -385,9 +400,7 @@ const commands: Record<string, Command> = {
     if (sub === "install" || sub === "uninstall") {
       // the service manager owns the process from here, so stop the one we spawned and
       // wait for it to drop the socket: otherwise it unlinks the new daemon's socket
-      if (await send({ cmd: "shutdown" }).catch(() => null)) {
-        for (let i = 0; i < 100 && (await socketExists()); i++) await new Promise((r) => setTimeout(r, 100));
-      }
+      await stopDaemon();
       for (const line of await (sub === "install" ? install() : uninstall())) console.log(line);
       return 0;
     }
@@ -405,11 +418,10 @@ const commands: Record<string, Command> = {
       console.log("daemon running");
       return report(res);
     }
-    const code = report(await send({ cmd: "shutdown" }));
-    if (sub === "stop") return code;
+    await stopDaemon();
     // the new daemon remounts what the old one had, from mounts.json in the state folder
-    for (let i = 0; i < 50 && (await socketExists()); i++) await new Promise((r) => setTimeout(r, 100));
-    await ensureDaemon();
+    if (sub === "restart") await ensureDaemon();
+    console.log("ok");
     return 0;
   },
 

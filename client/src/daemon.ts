@@ -161,7 +161,12 @@ async function handleUnmount(mountpoint: string, forget = true): Promise<Respons
   });
 }
 
+/** Settles once the mounts of the previous run are back. */
+let remounted: Promise<void> = Promise.resolve();
+
 async function handle(req: Request): Promise<Response> {
+  // until then a mountpoint is still the empty folder underneath, and `status` would leave its mount out
+  await remounted;
   switch (req.cmd) {
     case "mount":
       return handleMount(req.remote, req.mountpoint, req.entries);
@@ -265,9 +270,13 @@ const server = createServer((socket) => {
   });
 });
 
-server.listen(SOCK_PATH, async () => {
+server.listen(SOCK_PATH, () => {
   writeFileSync(PID_PATH, String(process.pid));
   console.log(`ovc daemon listening on ${SOCK_PATH}`);
+  remounted = remountSaved();
+});
+
+async function remountSaved() {
   const saved: { remote: string; mountpoint: string }[] = existsSync(MOUNTS_PATH)
     ? JSON.parse(readFileSync(MOUNTS_PATH, "utf8"))
     : [];
@@ -276,4 +285,4 @@ server.listen(SOCK_PATH, async () => {
     const res = await handleMount(m.remote, m.mountpoint).catch((e) => ({ ok: false, error: String(e) }) as const);
     if (!res.ok) console.error(`could not remount ${m.mountpoint}: ${res.error}`);
   }
-});
+}
