@@ -69,14 +69,12 @@ Prerequisites on the VPS: Docker (running), `kubectl` configured for the cluster
 - `REGISTRY_PASSWORD` — registry password.
 - Optional variable: `BUILD_PARALLELISM` (defaults to `2`).
 
-### No longer used by `deploy.yml`
+### No longer used
 
-The deploy workflow no longer uses SSH, so these are unused by `deploy.yml`:
+No workflow uses SSH any more. Once a release has gone through `release.yml` on the runner, delete these:
 
 - Secrets: `REGISTRY_SSH_KEY`, `REGISTRY_KNOWN_HOSTS`, `REGISTRY_HOST`, `REGISTRY_USER`
 - Variable: `REGISTRY_PORT`
-
-> **Note:** [`.github/workflows/release.yml`](../.github/workflows/release.yml) still uses these SSH secrets and `REGISTRY_PORT` to publish CLI releases to SILO (`deploy/scripts/publish-release.sh`). Do not delete them until `release.yml` is migrated off SSH.
 
 ### Environments
 
@@ -126,12 +124,12 @@ Prod has sign-up closed. Create the first account inside an api pod, then type t
 
 ## Security notes
 
-- Anyone who can merge to `main` or push a `v*` tag triggers jobs on the self-hosted VPS runner (which has Docker, `kubectl`, and `helm` access). Protect `main` (require a pull request) and limit who may create `v*` tags (**Settings → Rules → Rulesets → tag rule**).
+- Anyone who can merge to `main`, push a `v*` tag, or publish a release triggers jobs on the self-hosted VPS runner (which has Docker, `kubectl`, and `helm` access). Protect `main` (require a pull request) and limit who may create `v*` tags (**Settings → Rules → Rulesets → tag rule**).
 - Never commit `.env`; `.gitignore` already excludes it.
 
 ## CLI releases on SILO
 
-Publishing a GitHub release runs [`.github/workflows/release.yml`](../.github/workflows/release.yml). After it attaches the files to the GitHub release, it runs [`deploy/scripts/publish-release.sh`](../deploy/scripts/publish-release.sh) over SSH, which copies the same files into the public MinIO bucket `ovc-releases`:
+Publishing a GitHub release runs [`.github/workflows/release.yml`](../.github/workflows/release.yml). After it attaches the files to the GitHub release, the `silo` job runs [`deploy/scripts/publish-release.sh`](../deploy/scripts/publish-release.sh) on the VPS runner (`[self-hosted, ovc-vps]`), which copies the same files into the public MinIO bucket `ovc-releases`:
 
 | Object | Served as | Updated by |
 |---|---|---|
@@ -149,4 +147,4 @@ One-time setup, by the MinIO admin on the VPS. It creates the bucket (anonymous 
 .claude/skills/vps/scripts/run.sh 'bash /root/setup-releases-in-pod.sh; rm -f /root/setup-releases-in-pod.sh'
 ```
 
-Then deploy dev (merge to `main`) so the Ingress exists. The workflow uses the `REGISTRY_SSH_*` secrets and `REGISTRY_PORT` variable.
+Then deploy dev (merge to `main`) so the Ingress exists. The workflow needs no secrets of its own: the runner reads Secret `ovc-releases` with `kubectl`.
