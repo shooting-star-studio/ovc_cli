@@ -1,3 +1,4 @@
+import { Card, CardContent } from "@/components/ui/card";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Icon, Note } from "@/components/app/bits";
@@ -16,8 +17,8 @@ export default async function BranchesPage({ params }: Props) {
   const list = await api.changesets(owner, name, { branch: repo.defaultBranch, limit: 1 });
   if (!list.head) return <Note>Nothing has been pushed yet.</Note>;
   return (
-    <div className="card">
-      <div className="in ftable">
+    <Card>
+      <CardContent className="ftable">
         {list.branches.map((b) => (
           <Link key={b} href={`/${repo.owner}/${repo.name}/history?branch=${encodeURIComponent(b)}`}>
             <Icon name="branch" />
@@ -26,7 +27,7 @@ export default async function BranchesPage({ params }: Props) {
             <span className="when">{list.heads[b]?.slice(0, 7)}</span>
           </Link>
         ))}
-      </div>
-    </div>
+      </CardContent>
+    </Card>
   );
 }

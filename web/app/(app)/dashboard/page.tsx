@@ -1,9 +1,11 @@
+import { Card, CardContent } from "@/components/ui/card";
 import { cookies } from "next/headers";
 import Link from "next/link";
-import { Av, colorOf, Icon, RoleTag, vars } from "@/components/app/bits";
-import { PinButton } from "@/components/app/buttons";
+import { Av, Icon, vars } from "@/components/app/bits";
+import { NewRepo } from "@/components/app/NewRepo";
+import { RepoList } from "@/components/app/RepoList";
 import { Chart, Greeting } from "@/components/app/Dashboard";
-import { ago, When } from "@/components/ui";
+import { When } from "@/components/ui";
 import { activity, perDay, type RepoData } from "@/lib/activity";
 import { api } from "@/lib/api";
 import { parsePins, PIN_COOKIE, pinnedFirst } from "@/lib/pins";
@@ -39,7 +41,6 @@ export default async function DashboardPage() {
     <>
       <div className="hello rise">
         <div>
-          <span className="num">{new Date(now).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "short", timeZone: "UTC" }).replace(",", " ·")}</span>
           <h1>
             <Greeting /> <span className="grad">{me.username}.</span>
           </h1>
@@ -48,10 +49,10 @@ export default async function DashboardPage() {
           </p>
         </div>
         <div className="acts">
-          <Link className="pill fill" href="/new">
+          <NewRepo owner={me.username} className="pill fill">
             <Icon name="plus" />
             New repository
-          </Link>
+          </NewRepo>
         </div>
       </div>
 
@@ -75,87 +76,71 @@ export default async function DashboardPage() {
         </div>
       </div>
 
-      <div className="dgrid">
-        <div className="stack-y">
-          <div className="card chart rise" style={vars({ "--k": 2 })}>
-            <div className="in">
-              <Chart counts={perDay(dates, 30, now)} now={now} />
-            </div>
-          </div>
-          <div className="card rise" style={vars({ "--k": 3 })}>
-            <div className="in">
-              <div className="fhead">
-                <b>Repositories</b>
-                <span className="end">pinned first</span>
-              </div>
-              <div className="rrows">
-                {data.length === 0 && (
-                  <p className="note">
-                    You have no repositories yet. <Link href="/new">Create one</Link>.
-                  </p>
-                )}
-                {data.map(({ repo, log }) => (
-                  <div key={repo.id} className="rrow">
-                    <span className="dot" style={vars({ "--c": colorOf(repo.fullName) })} />
-                    <Link href={`/${repo.owner}/${repo.name}`}>
-                      <b>{repo.owner === me.username ? repo.name : repo.fullName}</b>
-                      <small>{log[0] ? `${log[0].message.split("\n")[0]} · ${ago(log[0].commitDate)}` : "Nothing pushed yet"}</small>
-                    </Link>
-                    <RoleTag role={repo.role} />
-                    <PinButton repo={repo.fullName} pinned={pins.includes(repo.fullName)} />
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="card rise" style={vars({ "--k": 4 })}>
-          <div className="in">
+      <div className="dash">
+        <Card className="rise" role="complementary" aria-label="Repositories" style={vars({ "--k": 2 })}>
+          <CardContent>
             <div className="fhead">
-              <b>Activity</b>
+              <b>Repositories</b>
+              <Link className="more end" href="/repositories">
+                View all
+              </Link>
             </div>
-            {feed.length === 0 ? (
-              <p className="note">Nothing has happened yet.</p>
-            ) : (
-              <ol className="feed">
-                {feed.map((e, i) => {
-                  const base = `/${e.repo.owner}/${e.repo.name}`;
-                  const name = (
-                    <Link href={base}>
-                      <b>{e.repo.name}</b>
-                    </Link>
-                  );
-                  return (
-                    <li key={i}>
-                      <Av name={e.who} />
-                      <div>
-                        <p>
-                          <b>{e.who}</b>{" "}
-                          {e.kind === "join" ? (
-                            <>
-                              joined {name} with {e.role} access
-                            </>
-                          ) : (
-                            <>
-                              {e.kind === "merge" ? "merged" : "pushed"}{" "}
-                              <Link href={`${base}/changeset/${e.hash}`}>
-                                <code>{e.hash.slice(0, 7)}</code>
-                              </Link>{" "}
-                              {e.kind === "merge" ? "in" : "to"} {name}: {e.title}
-                            </>
-                          )}
-                        </p>
-                        <small>
-                          <When iso={e.at} />
-                        </small>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </div>
+            <RepoList data={data.slice(0, 5)} me={me.username} pins={pins} />
+          </CardContent>
+        </Card>
+        <div className="stack-y">
+          <Card className="rise" style={vars({ "--k": 3 })}>
+            <CardContent>
+              <div className="fhead">
+                <b>Activity</b>
+              </div>
+              {feed.length === 0 ? (
+                <p className="note">Nothing has happened yet.</p>
+              ) : (
+                <ol className="feed">
+                  {feed.map((e, i) => {
+                    const base = `/${e.repo.owner}/${e.repo.name}`;
+                    const name = (
+                      <Link href={base}>
+                        <b>{e.repo.name}</b>
+                      </Link>
+                    );
+                    return (
+                      <li key={i}>
+                        <Av name={e.who} />
+                        <div>
+                          <p>
+                            <b>{e.who}</b>{" "}
+                            {e.kind === "join" ? (
+                              <>
+                                joined {name} with {e.role} access
+                              </>
+                            ) : (
+                              <>
+                                {e.kind === "merge" ? "merged" : "pushed"}{" "}
+                                <Link href={`${base}/changeset/${e.hash}`}>
+                                  <code>{e.hash.slice(0, 7)}</code>
+                                </Link>{" "}
+                                {e.kind === "merge" ? "in" : "to"} {name}: {e.title}
+                              </>
+                            )}
+                          </p>
+                          <small>
+                            <When iso={e.at} />
+                          </small>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
+            </CardContent>
+          </Card>
+          <Card className="chart rise" style={vars({ "--k": 4 })}>
+            <CardContent>
+              <Chart counts={perDay(dates, 30, now)} now={now} />
+            </CardContent>
+          </Card>
         </div>
       </div>
     </>

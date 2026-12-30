@@ -1,5 +1,10 @@
 "use client";
 
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { request } from "@/lib/client";
@@ -86,38 +91,40 @@ export function TokensManager({
       <p className="mute" style={{ margin: 0, maxWidth: "62ch" }}>
         The ovc CLI signs in with a token instead of your password. Make one per computer, so you can revoke a single one.
       </p>
-      <div className="card">
-        <div className="in">
+      <div className="flat">
+        <div>
           <form onSubmit={create}>
             <div className="newtok">
               <label className="grow">
                 New token
-                <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={64} placeholder="e.g. macbook" />
+                <Input value={name} onChange={(e) => setName(e.target.value)} required maxLength={64} placeholder="e.g. macbook" />
               </label>
-              <div className="opts" role="group" aria-label="Expires">
+              <ToggleGroup className="opts" aria-label="Expires" value={String(expiry)} onValueChange={(v) => setExpiry(EXPIRY.find((o) => String(o.value) === v)!.value)}>
                 {EXPIRY.map((o) => (
-                  <button key={o.label} type="button" aria-pressed={expiry === o.value} onClick={() => setExpiry(o.value)}>
+                  <ToggleGroupItem key={o.label} value={String(o.value)}>
                     {o.label}
-                  </button>
+                  </ToggleGroupItem>
                 ))}
-              </div>
-              <button type="submit" disabled={busy} className="pill fill">
+              </ToggleGroup>
+              <Button type="submit" disabled={busy} variant="fill">
                 <Icon name="key" />
                 {busy ? "Creating…" : "Create access token"}
-              </button>
+              </Button>
               {expiry === null && <small style={{ width: "100%", color: "var(--y)" }}>A token without expiry stays valid until you revoke it.</small>}
             </div>
 
             <div className="form" style={{ borderBottom: "1px solid var(--line)" }}>
               <div className="row sm">
-                <label style={{ display: "flex", alignItems: "center" }}>
-                  <input type="radio" checked={allRepos} onChange={() => setAllRepos(true)} style={{ minHeight: 0, accentColor: "#fff" }} />
-                  All my repositories
-                </label>
-                <label style={{ display: "flex", alignItems: "center" }}>
-                  <input type="radio" checked={!allRepos} onChange={() => setAllRepos(false)} style={{ minHeight: 0, accentColor: "#fff" }} />
-                  Only selected repositories
-                </label>
+                <RadioGroup className="row" aria-label="Repositories" value={allRepos ? "all" : "some"} onValueChange={(v) => setAllRepos(v === "all")}>
+                  <label style={{ display: "flex", alignItems: "center" }}>
+                    <RadioGroupItem value="all" />
+                    All my repositories
+                  </label>
+                  <label style={{ display: "flex", alignItems: "center" }}>
+                    <RadioGroupItem value="some" />
+                    Only selected repositories
+                  </label>
+                </RadioGroup>
                 {allRepos && <PermSelect value={allPerm} onChange={(v) => setAllPerm(v as Perm)} allowNone={false} />}
               </div>
               {!allRepos && (
@@ -202,15 +209,13 @@ function PermSelect({
   label?: string;
 }) {
   return (
-    <select
-      aria-label={label}
-      value={value}
-      onChange={(e) => onChange(e.target.value as Choice)}
-      className="sel"
-    >
-      {allowNone && <option value="none">No access</option>}
-      <option value="read">Read</option>
-      <option value="write">Read &amp; write</option>
-    </select>
+    <Select value={value} onValueChange={(v) => onChange(v as Choice)}>
+      <SelectTrigger className="sel" aria-label={label} />
+      <SelectContent>
+        {allowNone && <SelectItem value="none">No access</SelectItem>}
+        <SelectItem value="read">Read</SelectItem>
+        <SelectItem value="write">Read &amp; write</SelectItem>
+      </SelectContent>
+    </Select>
   );
 }

@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge";
 import Link from "next/link";
 import type { ChangesetDiff, DiffStatus } from "@/lib/types";
 
@@ -22,27 +23,27 @@ function Blocks({ a, d }: { a: number; d: number }) {
   );
 }
 
-export function ChangedFiles({ diff, href, current }: { diff: ChangesetDiff; href: (i: number) => string; current?: number }) {
+export function ChangedFiles({ diff, href }: { diff: ChangesetDiff; href: (i: number) => string }) {
   const { summary, files, changeset } = diff;
   // the diff reports a rename as delete + add; the changeset records it as a rename
   const renames = (changeset.fileChanges ?? []).filter((f) => f.status === "R" && f.oldPath);
   return (
     <>
       <div className="sum" style={{ padding: "0 22px 16px" }}>
-        <span className="chip">
+        <Badge variant="chip">
           {summary.filesCount} file{summary.filesCount === 1 ? "" : "s"}
-        </span>
-        <span className="chip g">+{summary.additions}</span>
-        <span className="chip r">−{summary.deletions}</span>
+        </Badge>
+        <Badge variant="chip" className="g">+{summary.additions}</Badge>
+        <Badge variant="chip" className="r">−{summary.deletions}</Badge>
         {renames.map((f) => (
-          <span key={f.path} className="chip v">
+          <Badge key={f.path} variant="chip" className="v">
             renamed {f.oldPath} → {f.path}
-          </span>
+          </Badge>
         ))}
       </div>
       <div className="files">
         {files.map((f, i) => (
-          <Link key={f.path} href={href(i)} scroll={false} aria-current={current === i ? "true" : undefined}>
+          <Link key={f.path} href={href(i)} scroll={false}>
             <span className="st" style={{ color: LETTER[f.status][1] }} title={f.status.toLowerCase().replace("_", " ")}>
               {LETTER[f.status][0]}
             </span>

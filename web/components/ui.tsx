@@ -15,11 +15,6 @@ export const btn = {
 export const input =
   "w-full px-4 py-2.5 text-sm rounded bg-black border border-slate-700 text-white placeholder-slate-600 focus:outline-none focus:border-white transition";
 
-export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  const pad = /(^|\s)p-\d/.test(className) ? "" : "p-6";
-  return <div className={`${pad} rounded bg-slate-900 border border-slate-800 ${className}`}>{children}</div>;
-}
-
 const ROLE_COLORS: Record<Role, string> = {
   owner: "bg-white text-black border-white",
   write: "text-white border-white/70",

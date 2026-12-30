@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { CopyField } from "@/components/CopyField";
-import { Card } from "@/components/ui";
+import { Card } from "@/components/ui/card";
 
 export type Platform = "unix" | "windows";
 
@@ -15,7 +15,7 @@ const LABELS: Record<Platform, { tab: string; shell: string }> = {
 export function InstallTabs({ initial, commands }: { initial: Platform; commands: Record<Platform, string> }) {
   const [platform, setPlatform] = useState<Platform>(initial);
   return (
-    <Card className="flex flex-col gap-3">
+    <Card className="flex flex-col gap-3 p-6 rounded bg-slate-900 border border-slate-800">
       <div role="tablist" className="flex gap-1 p-1 rounded-lg bg-slate-950 border border-slate-800 self-start">
         {(Object.keys(LABELS) as Platform[]).map((p) => (
           <button

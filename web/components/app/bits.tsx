@@ -1,4 +1,7 @@
 // Small pieces of the signed-in app: icons, avatars, repository colors and role tags.
+import { Badge } from "@/components/ui/badge";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Card, CardContent } from "@/components/ui/card";
 import type { CSSProperties, ReactNode } from "react";
 import type { Role } from "@/lib/types";
 
@@ -46,20 +49,20 @@ export const vars = (v: Record<string, string | number>) => v as CSSProperties;
 
 export function Av({ name, size = 32 }: { name: string; size?: number }) {
   return (
-    <span className="av" style={vars({ "--c": colorOf(name), width: size, height: size, fontSize: size < 30 ? 10 : 13 })}>
-      {(name.trim()[0] ?? "?").toUpperCase()}
-    </span>
+    <Avatar className="av" style={vars({ "--c": colorOf(name), width: size, height: size, fontSize: size < 30 ? 10 : 13 })}>
+      <AvatarFallback>{(name.trim()[0] ?? "?").toUpperCase()}</AvatarFallback>
+    </Avatar>
   );
 }
 
 export function RoleTag({ role }: { role: Role }) {
-  return <span className={role === "owner" ? "tag solid" : "tag"}>{role[0]!.toUpperCase() + role.slice(1)}</span>;
+  return <Badge className={role === "owner" ? "solid" : undefined}>{role[0]!.toUpperCase() + role.slice(1)}</Badge>;
 }
 
 export function Note({ children }: { children: ReactNode }) {
   return (
-    <div className="card">
-      <div className="in note">{children}</div>
-    </div>
+    <Card>
+      <CardContent className="note">{children}</CardContent>
+    </Card>
   );
 }

@@ -71,3 +71,13 @@ p a {
   color: light-dark(#ffffff,#000000);
 }
 }
+
+/* The logo is one alpha mask painted in the text colour, so it follows light and dark themes. */
+.logomark {
+  display: inline-block;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  background: currentColor;
+  mask: url(./logo-mask.png) center / contain no-repeat;
+}

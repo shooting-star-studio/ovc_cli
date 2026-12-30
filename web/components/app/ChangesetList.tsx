@@ -1,3 +1,4 @@
+import { Card, CardContent } from "@/components/ui/card";
 import Link from "next/link";
 import { When } from "@/components/ui";
 import type { Changeset } from "@/lib/types";
@@ -5,8 +6,8 @@ import { Av } from "./bits";
 
 export function ChangesetList({ base, changesets }: { base: string; changesets: Changeset[] }) {
   return (
-    <div className="card">
-      <div className="in">
+    <Card>
+      <CardContent>
         <ol className="glist">
           {changesets.map((c) => (
             <li key={c.hash}>
@@ -25,7 +26,7 @@ export function ChangesetList({ base, changesets }: { base: string; changesets: 
             </li>
           ))}
         </ol>
-      </div>
-    </div>
+      </CardContent>
+    </Card>
   );
 }

@@ -1,12 +1,16 @@
 // The Files screen: a directory or one file at a branch or changeset, the README and repository facts.
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import Link from "next/link";
 import { BranchPicker } from "@/components/BranchPicker";
 import { formatBytes, When } from "@/components/ui";
 import { api, lastChanges } from "@/lib/api";
 import { publicApiUrl } from "@/lib/config";
+import { highlight } from "@/lib/highlight";
 import type { Changeset, Repo } from "@/lib/types";
 import { Av, Icon, Note, RoleTag } from "./bits";
 import { CopyButton } from "./buttons";
+import { CodeLine } from "./CodeLine";
 import { EmptyRepoSetup } from "./EmptyRepoSetup";
 import { Markdown } from "./Markdown";
 
@@ -40,6 +44,9 @@ export async function FilesView({ repo, rev, segments }: { repo: Repo; rev: stri
   const count = log.more ? `${HISTORY}+` : String(log.changesets.length);
   const clone = `ovc clone ${publicApiUrl()}/${owner}/${name}`;
 
+  const source = node.type === "blob" && !node.blob.binary ? (node.blob.text?.replace(/\n$/, "") ?? null) : null;
+  const tokens = source === null ? null : await highlight(source, path);
+
   const listing = (
     <div>
       <div className="tools">
@@ -61,18 +68,17 @@ export async function FilesView({ repo, rev, segments }: { repo: Repo; rev: stri
         </span>
         <span className="sp" />
         {isBranch && path && (
-          <Link
-            className="pill sm"
-            href={[`${base}/history/${encodeURIComponent(rev)}`, ...segments.map(encodeURIComponent)].join("/")}
-          >
-            <Icon name="clock" />
-            History
-          </Link>
+          <Button asChild size="sm">
+            <Link href={[`${base}/history/${encodeURIComponent(rev)}`, ...segments.map(encodeURIComponent)].join("/")}>
+              <Icon name="clock" />
+              History
+            </Link>
+          </Button>
         )}
       </div>
 
-      <div className="card">
-        <div className="in">
+      <Card className={node.type === "tree" ? undefined : "filecard"}>
+        <CardContent>
           {node.type === "tree" ? (
             <>
               {head && (
@@ -87,10 +93,12 @@ export async function FilesView({ repo, rev, segments }: { repo: Repo; rev: stri
                     · <When iso={head.commitDate} />
                   </span>
                   {isBranch && (
-                    <Link className="pill sm" href={`${base}/history?branch=${encodeURIComponent(rev)}`}>
+                    <Button asChild size="sm">
+                    <Link href={`${base}/history?branch=${encodeURIComponent(rev)}`}>
                       <Icon name="clock" />
                       {count} commit{count === "1" ? "" : "s"}
                     </Link>
+                    </Button>
                   )}
                 </div>
               )}
@@ -129,25 +137,22 @@ export async function FilesView({ repo, rev, segments }: { repo: Repo; rev: stri
                 <p className="note">{node.blob.binary ? "Binary file not shown." : "File too large to show here; clone the repository to read it."}</p>
               ) : (
                 <div className="blob">
-                  {node.blob.text
-                    .replace(/\n$/, "")
-                    .split("\n")
-                    .map((line, i) => (
-                      <div key={i}>
-                        <span>{i + 1}</span>
-                        <code>{line || " "}</code>
-                      </div>
-                    ))}
+                  {source?.split("\n").map((line, i) => (
+                    <div key={i}>
+                      <span>{i + 1}</span>
+                      <CodeLine tokens={tokens?.[i]} text={line} />
+                    </div>
+                  ))}
                 </div>
               )}
             </>
           )}
-        </div>
-      </div>
+        </CardContent>
+      </Card>
 
       {readmeText !== null && (
-        <div className="card readme">
-          <div className="in">
+        <Card className="readme">
+          <CardContent>
             <div className="fhead">
               <Icon name="file" />
               <b>{readme!.name}</b>
@@ -155,8 +160,8 @@ export async function FilesView({ repo, rev, segments }: { repo: Repo; rev: stri
             <div className="bd">
               <Markdown source={readmeText} />
             </div>
-          </div>
-        </div>
+          </CardContent>
+        </Card>
       )}
     </div>
   );
@@ -166,43 +171,41 @@ export async function FilesView({ repo, rev, segments }: { repo: Repo; rev: stri
   return (
     <div className="rgrid">
       {listing}
-      <div className="card box">
-        <div className="in">
-          <div className="kv">
-            <div>
-              <span>Default branch</span>
-              <b>{repo.defaultBranch}</b>
-            </div>
-            <div>
-              <span>Commits</span>
-              <b>{count}</b>
-            </div>
-            <div>
-              <span>{path ? "Folder size" : "Size"}</span>
-              <b>{formatBytes(node.size)}</b>
-            </div>
+      <aside className="box" aria-label="Repository details">
+        <div className="kv">
+          <div>
+            <span>Default branch</span>
+            <b>{repo.defaultBranch}</b>
           </div>
-          <hr className="sep" />
-          <h3>Members</h3>
-          <div className="people">
-            {members.map((m) => (
-              <div key={m.username}>
-                <Av name={m.username} size={28} />
-                {m.username}
-                <RoleTag role={m.role} />
-              </div>
-            ))}
+          <div>
+            <span>Commits</span>
+            <b>{count}</b>
           </div>
-          <hr className="sep" />
-          <h3>Clone</h3>
-          <div className="cmd">
-            <code title={clone}>
-              <span>❯</span> {clone}
-            </code>
-            <CopyButton value={clone} />
+          <div>
+            <span>{path ? "Folder size" : "Size"}</span>
+            <b>{formatBytes(node.size)}</b>
           </div>
         </div>
-      </div>
+        <hr className="sep" />
+        <h3>Members</h3>
+        <div className="people">
+          {members.map((m) => (
+            <div key={m.username}>
+              <Av name={m.username} size={28} />
+              {m.username}
+              <RoleTag role={m.role} />
+            </div>
+          ))}
+        </div>
+        <hr className="sep" />
+        <h3>Clone</h3>
+        <div className="cmd">
+          <code title={clone}>
+            <span>❯</span> {clone}
+          </code>
+          <CopyButton value={clone} />
+        </div>
+      </aside>
     </div>
   );
 }

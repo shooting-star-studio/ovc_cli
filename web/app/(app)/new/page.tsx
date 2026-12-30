@@ -1,3 +1,4 @@
+import { Card, CardContent } from "@/components/ui/card";
 import type { Metadata } from "next";
 import { NewRepoForm } from "@/components/NewRepoForm";
 import { api } from "@/lib/api";
@@ -10,13 +11,16 @@ export default async function NewRepoPage() {
     <div style={{ maxWidth: 720 }}>
       <div className="hello rise">
         <div>
-          <span className="num">{me.username}</span>
           <h1>
             New <span className="grad">repository.</span>
           </h1>
         </div>
       </div>
-      <NewRepoForm owner={me.username} />
+      <Card>
+        <CardContent className="pad">
+          <NewRepoForm owner={me.username} />
+        </CardContent>
+      </Card>
     </div>
   );
 }

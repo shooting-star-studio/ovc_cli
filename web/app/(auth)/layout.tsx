@@ -1,3 +1,4 @@
+import { LogoMark } from "@/components/Logo";
 import Link from "next/link";
 import { ThemeSwitch } from "@/components/ThemeToggle";
 import { nunito, recursive } from "@/lib/fonts";
@@ -9,8 +10,8 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
     <div className={`au ${nunito.variable} ${recursive.variable}`}>
       <header className="top">
         <Link className="logo" href="/">
-          Omie Version Control
-        </Link>
+            <LogoMark />
+          </Link>
         <nav>
           <ThemeSwitch />
           <Link className="link" href="/login">

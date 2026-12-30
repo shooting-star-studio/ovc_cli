@@ -1,5 +1,7 @@
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import Link from "next/link";
-import { colorOf, Icon, RoleTag, vars } from "@/components/app/bits";
+import { colorOf, Icon, vars } from "@/components/app/bits";
 import { CloneButton } from "@/components/app/buttons";
 import { RepoTabs } from "@/components/RepoTabs";
 import { api } from "@/lib/api";
@@ -14,7 +16,7 @@ export default async function RepoLayout({
 }) {
   const { owner, repo: name } = await params;
   const repo = await api.repo(owner, name);
-  const [list, members] = await Promise.all([api.changesets(owner, name, { branch: repo.defaultBranch, limit: 500 }), api.members(owner, name)]);
+  const list = await api.changesets(owner, name, { branch: repo.defaultBranch, limit: 500 });
   const base = `/${repo.owner}/${repo.name}`;
   return (
     <>
@@ -28,19 +30,20 @@ export default async function RepoLayout({
               <span className="own">{repo.owner} /</span>{" "}
               <Link href={base}>{repo.name}</Link>
             </span>
-            <RoleTag role={repo.role} />
-            <span className="tag">Private</span>
+            <Badge>Private</Badge>
           </h1>
         </div>
         <div className="acts">
-          <Link className="pill" href={`${base}/history`}>
+          <Button asChild>
+          <Link href={`${base}/history`}>
             <Icon name="clock" />
             History
           </Link>
+          </Button>
           {list.head && <CloneButton url={`${publicApiUrl()}/${repo.owner}/${repo.name}`} />}
         </div>
       </div>
-      <RepoTabs base={base} changesets={list.more ? "500+" : String(list.changesets.length)} branches={list.branches.length} members={members.length} owner={repo.role === "owner"} />
+      <RepoTabs base={base} changesets={list.more ? "500+" : String(list.changesets.length)} branches={list.branches.length} />
       {children}
     </>
   );
