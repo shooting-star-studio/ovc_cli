@@ -127,6 +127,10 @@ export interface WireFileDiff {
   newBlobHash: string | null;
   additions: number;
   deletions: number;
+  /** Binary or too large to line-diff: no hunks. */
+  binary: boolean;
+  /** Diff lines the server left out of `hunks`. */
+  truncated: number;
   hunks: { type: "add" | "del" | "same"; text: string }[];
 }
 

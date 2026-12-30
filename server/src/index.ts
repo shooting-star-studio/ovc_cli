@@ -55,10 +55,20 @@ const guarded =
 const parentTreeOf = async (store: RepoStore, commit: Commit) =>
   commit.parents[0] ? (await readCommit(store, commit.parents[0])).treeHash : null;
 
-async function readText(store: RepoStore, blobHash: string | null): Promise<string> {
+/** Lines of one file's diff sent at most, and of a whole changeset's diff. The rest is counted in `truncated`. */
+const MAX_DIFF_FILE_LINES = 3000;
+const MAX_DIFF_RESPONSE_LINES = 20_000;
+/** Blobs above this are not line-diffed. */
+const MAX_DIFF_BLOB_BYTES = 1024 * 1024;
+
+/** A blob's text for diffing: "" when absent, null when binary or too large to diff. */
+async function readDiffText(store: RepoStore, blobHash: string | null): Promise<string | null> {
   if (!blobHash) return "";
   const raw = await store.getRaw(blobHash).catch(() => null);
-  return raw ? new TextDecoder().decode(raw) : "";
+  if (!raw) return "";
+  if (raw.byteLength > MAX_DIFF_BLOB_BYTES || raw.subarray(0, 8000).includes(0)) return null;
+  const text = new TextDecoder().decode(raw);
+  return text.includes("\uFFFD") ? null : text;
 }
 
 /** Branch names become ref file paths in fs mode, so only plain path segments are allowed. */
@@ -121,22 +131,30 @@ async function diff({ store: open, url }: Ctx) {
   const loader = treeLoader(store);
 
   const changes = await diffTrees(parentTree, commit.treeHash, loader);
-  const files = await Promise.all(
-    changes.map(async (c) => {
-      const oldBlobHash = await findBlobHash(parentTree, c.path, loader);
-      const newBlobHash = await findBlobHash(commit.treeHash, c.path, loader);
-      const hunks = computeLineDiff(await readText(store, oldBlobHash), await readText(store, newBlobHash));
-      return {
-        path: c.path,
-        status: c.status,
-        oldBlobHash,
-        newBlobHash,
-        additions: hunks.filter((h) => h.type === "add").length,
-        deletions: hunks.filter((h) => h.type === "del").length,
-        hunks,
-      };
-    }),
-  );
+  // One file at a time, and the response capped: a changeset touching hundreds of files would
+  // otherwise hold every blob and every line in memory at once and OOM the pod.
+  const files = [];
+  let linesLeft = MAX_DIFF_RESPONSE_LINES;
+  for (const c of changes) {
+    const oldBlobHash = await findBlobHash(parentTree, c.path, loader);
+    const newBlobHash = await findBlobHash(commit.treeHash, c.path, loader);
+    const [oldText, newText] = [await readDiffText(store, oldBlobHash), await readDiffText(store, newBlobHash)];
+    const binary = oldText === null || newText === null;
+    const hunks = binary ? [] : computeLineDiff(oldText, newText);
+    const shown = hunks.slice(0, Math.max(0, Math.min(MAX_DIFF_FILE_LINES, linesLeft)));
+    linesLeft -= shown.length;
+    files.push({
+      path: c.path,
+      status: c.status,
+      oldBlobHash,
+      newBlobHash,
+      additions: hunks.filter((h) => h.type === "add").length,
+      deletions: hunks.filter((h) => h.type === "del").length,
+      binary,
+      truncated: hunks.length - shown.length,
+      hunks: shown,
+    });
+  }
 
   const sum = (key: "additions" | "deletions") => files.reduce((n, f) => n + f[key], 0);
   return Response.json({

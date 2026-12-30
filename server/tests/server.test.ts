@@ -60,3 +60,32 @@ test("server API: init, status, commit, tree", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("diff API caps lines per file and per changeset, and flags binary files", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ovc-server-"));
+  const server = createServer(dir, 0);
+  try {
+    const repo = await Repository.init(dir);
+    const big = Array.from({ length: 5000 }, (_, i) => `line ${i}`).join("\n");
+    for (let f = 0; f < 8; f++) await Bun.write(join(dir, `f${f}.txt`), big);
+    await Bun.write(join(dir, "bin.dat"), new Uint8Array([1, 0, 2, 0, 3]));
+    await repo.add(["."]);
+    const hash = (await repo.commit("big"))!;
+
+    const diff: any = await fetch(`http://localhost:${server.port}/api/diff?commit=${hash}`).then((r) => r.json());
+    expect(diff.summary.filesCount).toBe(9);
+    expect(diff.summary.additions).toBe(40000);
+    const bin = diff.files.find((f: any) => f.path === "bin.dat");
+    expect(bin.binary).toBe(true);
+    expect(bin.hunks.length).toBe(0);
+    const texts = diff.files.filter((f: any) => f.path !== "bin.dat");
+    for (const f of texts) {
+      expect(f.hunks.length).toBeLessThanOrEqual(3000);
+      expect(f.hunks.length + f.truncated).toBe(5000);
+    }
+    expect(texts.reduce((n: number, f: any) => n + f.hunks.length, 0)).toBe(20000);
+  } finally {
+    server.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
