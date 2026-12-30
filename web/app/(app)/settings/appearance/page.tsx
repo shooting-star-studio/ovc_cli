@@ -5,8 +5,8 @@ export const metadata: Metadata = { title: "Appearance" };
 
 export default function AppearancePage() {
   return (
-    <div className="card" style={{ maxWidth: 720 }}>
-      <div className="in form">
+    <div className="flat form" style={{ maxWidth: 720 }}>
+      <div className="fields">
         <div>
           <b>Theme</b>
           <p className="sm mute">Applies to this browser. System follows your computer&apos;s setting.</p>

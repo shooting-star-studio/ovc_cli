@@ -1,5 +1,6 @@
 "use client";
 
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useEffect, useState } from "react";
 import { vars } from "./bits";
 
@@ -27,13 +28,13 @@ export function Chart({ counts, now }: { counts: number[]; now: number }) {
           <h3>Changesets pushed</h3>
           <span className="sm dim">Last {range} days (UTC)</span>
         </div>
-        <div className="seg" role="group" aria-label="Range">
+        <ToggleGroup className="seg" aria-label="Range" value={String(range)} onValueChange={(v) => setRange(Number(v))}>
           {RANGES.map((r) => (
-            <button key={r} type="button" aria-pressed={range === r} onClick={() => setRange(r)}>
+            <ToggleGroupItem key={r} value={String(r)}>
               {r}d
-            </button>
+            </ToggleGroupItem>
           ))}
-        </div>
+        </ToggleGroup>
       </div>
       <div className="bars" style={columns}>
         {shown.map((n, k) => (

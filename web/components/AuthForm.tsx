@@ -231,7 +231,6 @@ function LoginStory({ api }: { api: string }) {
   return (
     <aside className="aside" aria-hidden="true">
       <div>
-        <span className="num">Pick up where you left off</span>
         <h2>
           Your repositories, <span className="grad">right where you left them.</span>
         </h2>
@@ -295,7 +294,6 @@ function NextSteps({ api, username, filled, ready }: { api: string; username: st
   return (
     <aside className="aside" aria-hidden="true">
       <div>
-        <span className="num">What happens next</span>
         <h2>
           Three steps <span className="grad">to your first push.</span>
         </h2>

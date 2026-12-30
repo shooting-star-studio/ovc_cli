@@ -1,3 +1,4 @@
+import { Card, CardContent } from "@/components/ui/card";
 import Link from "next/link";
 import { CopyField } from "@/components/CopyField";
 
@@ -17,8 +18,8 @@ export function EmptyRepoSetup({ apiUrl, owner, name }: { apiUrl: string; owner:
     `ovc push`,
   ].join("\n");
   return (
-    <div className="card">
-      <div className="in pad stack-y">
+    <Card>
+      <CardContent className="pad stack-y">
         <div>
           <h3>This repository is empty</h3>
           <p className="mute sm">Push a first changeset with a README.md. After that the repository can be cloned.</p>
@@ -35,7 +36,7 @@ export function EmptyRepoSetup({ apiUrl, owner, name }: { apiUrl: string; owner:
         <CopyField value={firstPush} highlight />
         <p className="sm mute">3. Reload this page, then clone it anywhere:</p>
         <CopyField value={`ovc clone ${url}`} />
-      </div>
-    </div>
+      </CardContent>
+    </Card>
   );
 }

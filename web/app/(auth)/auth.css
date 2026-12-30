@@ -47,7 +47,7 @@
   form { width: 100%; max-width: 400px; display: grid; gap: 18px; }
   .num { font: 500 13px var(--font-recursive), ui-monospace, monospace; font-variation-settings: "MONO" 1, "CASL" 1; color: var(--dim); }
   h1 { font: 800 clamp(40px, 4.4vw, 56px)/1 var(--font-nunito), sans-serif; margin: 0; }
-  .grad { font-style: normal; font-weight: 300; background: linear-gradient(100deg, light-dark(#000000,#fff) 10%, light-dark(#474d65,#9aa0b8) 90%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .grad { font-style: normal; background: linear-gradient(100deg, light-dark(#000000,#fff) 10%, light-dark(#474d65,#9aa0b8) 90%); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .sub { margin: -6px 0 6px; color: var(--mute); font-size: 16px; }
   label { display: grid; gap: 8px; font-size: 14px; color: var(--mute); }
   input { font: 16px var(--font-nunito), sans-serif; color: light-dark(#000000,#fff); background: light-dark(#f3f3f5,#0a0a0c); border: 1px solid var(--line2); border-radius: 12px; min-height: 50px; padding: 0 16px; width: 100%; transition: border-color 0.2s, box-shadow 0.2s; }

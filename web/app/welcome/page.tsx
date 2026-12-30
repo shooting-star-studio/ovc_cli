@@ -1,3 +1,4 @@
+import { LogoMark } from "@/components/Logo";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Nunito, Recursive } from "next/font/google";
@@ -63,7 +64,7 @@ export default async function LandingPage() {
       <header className="top">
         <div className="wrap">
           <Link className="logo" href="/">
-            Omie Version Control
+            <LogoMark />
           </Link>
           <nav>
             <ThemeSwitch />
@@ -209,7 +210,7 @@ export default async function LandingPage() {
         <div className="wrap">
           <div className="cols">
             <div>
-              <span className="logo">Omie Version Control</span>
+              <span className="logo"><LogoMark /></span>
               <p className="mute" style={{ fontSize: 14, maxWidth: "30ch", margin: "12px 0 0" }}>
                 Commit, push and merge any file.
               </p>

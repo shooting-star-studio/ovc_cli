@@ -1,5 +1,7 @@
 "use client";
 
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { useState } from "react";
 import { repoApiPath, request } from "@/lib/client";
 
@@ -26,17 +28,17 @@ export function DeleteRepo({ owner, repo }: { owner: string; repo: string }) {
   }
 
   return (
-    <div className="card" style={{ maxWidth: 720 }}>
-      <div className="in form">
+    <div className="flat form danger-zone" style={{ maxWidth: 880 }}>
+      <div className="fields">
         <div>
           <h3 style={{ color: "var(--r)" }}>Delete this repository</h3>
           <small>Removes all changesets, files and members. This can't be undone.</small>
         </div>
         {!open && (
           <div className="row">
-            <button type="button" onClick={() => setOpen(true)} className="pill danger">
+            <Button onClick={() => setOpen(true)} variant="danger">
               Delete repository
-            </button>
+            </Button>
           </div>
         )}
         {open && (
@@ -45,25 +47,25 @@ export function DeleteRepo({ owner, repo }: { owner: string; repo: string }) {
               <span>
                 Type <b>{fullName}</b> to confirm.
               </span>
-              <input value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus autoComplete="off" aria-label="Repository name to confirm" />
+              <Input value={typed} onChange={(e) => setTyped(e.target.value)} autoFocus autoComplete="off" aria-label="Repository name to confirm" />
             </label>
             {error && <p className="err" role="alert">{error}</p>}
             <div className="row">
-              <button type="submit" disabled={busy || typed !== fullName} className="pill danger">
+              <Button type="submit" disabled={busy || typed !== fullName} variant="danger">
                 {busy ? "Deleting…" : "I understand, delete this repository"}
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+               
                 disabled={busy}
                 onClick={() => {
                   setOpen(false);
                   setTyped("");
                   setError("");
                 }}
-                className="pill"
+               
               >
                 Cancel
-              </button>
+              </Button>
             </div>
           </form>
         )}

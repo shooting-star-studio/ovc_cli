@@ -66,7 +66,7 @@ The browser's address is the incoming `CF-Connecting-IP`, else the first `X-Forw
 Pages: `/signup`, `/login`, `/` (landing page), `/dashboard` (my repositories), `/new`, `/<owner>/<repo>` (files and
 README), `/<owner>/<repo>/history` (`?branch=`, `?limit=` for "Show more", `?c=` selected changeset), `/<owner>/<repo>/branches`, `/<owner>/<repo>/changeset/<hash>`,
 `/<owner>/<repo>/tree/<rev>/<path…>` (`rev` is a branch or changeset hash; `path` optional),
-`/<owner>/<repo>/settings/members`, `/<owner>/<repo>/settings` (delete), `/settings/profile`, `/settings/tokens`.
+`/<owner>/<repo>/settings` (members and deletion), `/<owner>/<repo>/settings` (delete), `/settings/profile`, `/settings/tokens`.
 
 ## API contract
 

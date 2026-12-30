@@ -10,7 +10,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const pins = parsePins(jar.get(PIN_COOKIE)?.value);
   return (
     <div className={`app ${nunito.variable} ${recursive.variable}`}>
-      <Shell me={me} repos={pinnedFirst(repos, pins)} pins={pins}>
+      <Shell me={me} repos={pinnedFirst(repos, pins)}>
         {children}
       </Shell>
     </div>

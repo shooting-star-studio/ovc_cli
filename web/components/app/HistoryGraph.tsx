@@ -19,7 +19,7 @@ function dayLabel(iso: string, now: number) {
   return new Date(iso).toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" });
 }
 
-export function HistoryGraph({ graph, selected, href, tips }: { graph: Graph; selected: string; href: (hash: string) => string; tips: Map<string, string> }) {
+export function HistoryGraph({ graph, href, tips }: { graph: Graph; href: (hash: string) => string; tips: Map<string, string> }) {
   const now = Date.now();
   let y = PAD;
   let day = "";
@@ -52,7 +52,7 @@ export function HistoryGraph({ graph, selected, href, tips }: { graph: Graph; se
           <Fragment key={c.hash}>
             {head && <li className="day">{head}</li>}
             <li>
-              <Link href={href(c.hash)} scroll={false} aria-current={c.hash === selected ? "true" : undefined}>
+              <Link href={href(c.hash)}>
                 <span className={merges.has(i) ? "node mg" : "node"} style={vars({ "--nc": lane ? "#a5b4fc" : "#fff", "--x": `${lane * 18}px` })} />
                 <div>
                   <b>

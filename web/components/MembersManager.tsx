@@ -1,5 +1,8 @@
 "use client";
 
+import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { repoApiPath, request } from "@/lib/client";
@@ -45,8 +48,8 @@ export function MembersManager({
   return (
     <div className="stack-y" style={{ maxWidth: 880 }}>
       {error && <p className="err" role="alert">{error}</p>}
-      <div className="card">
-        <div className="in">
+      <div className="flat">
+        <div>
           {canManage && (
             <form
               className="newtok"
@@ -60,18 +63,21 @@ export function MembersManager({
             >
               <label className="grow">
                 Add a member
-                <input value={username} onChange={(e) => setUsername(e.target.value)} required placeholder="username" aria-label="Username" />
+                <Input value={username} onChange={(e) => setUsername(e.target.value)} required placeholder="username" aria-label="Username" />
               </label>
-              <select aria-label="Role" value={role} onChange={(e) => setRole(e.target.value as Role)} className="sel">
-                {ROLES.map((r) => (
-                  <option key={r} value={r}>
-                    {r}
-                  </option>
-                ))}
-              </select>
-              <button type="submit" disabled={busy === "add"} className="pill fill">
+              <Select value={role} onValueChange={(v) => setRole(v as Role)}>
+                <SelectTrigger className="sel" aria-label="Role" />
+                <SelectContent>
+                  {ROLES.map((r) => (
+                    <SelectItem key={r} value={r}>
+                      {r}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button type="submit" disabled={busy === "add"} variant="fill">
                 {busy === "add" ? "Adding…" : "Add"}
-              </button>
+              </Button>
               <small className="dim" style={{ width: "100%" }}>
                 <b>read</b>: clone and pull · <b>write</b>: also push · <b>owner</b>: also manage members.
               </small>
@@ -92,19 +98,16 @@ export function MembersManager({
                 </div>
                 {canManage ? (
                   <>
-                    <select
-                      aria-label={`Role of ${m.username}`}
-                      value={m.role}
-                      disabled={busy !== null}
-                      onChange={(e) => run(`role:${m.username}`, () => request("POST", path, { username: m.username, role: e.target.value }))}
-                      className="sel"
-                    >
-                      {ROLES.map((r) => (
-                        <option key={r} value={r}>
-                          {r}
-                        </option>
-                      ))}
-                    </select>
+                    <Select value={m.role} disabled={busy !== null} onValueChange={(v) => run(`role:${m.username}`, () => request("POST", path, { username: m.username, role: v }))}>
+                      <SelectTrigger className="sel" aria-label={`Role of ${m.username}`} />
+                      <SelectContent>
+                  {ROLES.map((r) => (
+                    <SelectItem key={r} value={r}>
+                      {r}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
                     <button
                       type="button"
                       disabled={busy !== null}

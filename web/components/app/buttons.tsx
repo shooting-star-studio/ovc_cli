@@ -1,8 +1,12 @@
 "use client";
 
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { PIN_COOKIE, parsePins } from "@/lib/pins";
 import { Icon } from "./bits";
 
@@ -29,33 +33,19 @@ export function CopyButton({ value, className = "cpy", label }: { value: string;
 
 /** The repository's "Clone" button: a panel with the URL or the full command to copy. */
 export function CloneButton({ url }: { url: string }) {
-  const [open, setOpen] = useState(false);
   const [cli, setCli] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
   const value = cli ? `ovc clone ${url}` : url;
 
-  useEffect(() => {
-    if (!open) return;
-    const close = (e: Event) => {
-      if (e instanceof KeyboardEvent ? e.key === "Escape" : !box.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", close);
-    document.addEventListener("keydown", close);
-    return () => {
-      document.removeEventListener("pointerdown", close);
-      document.removeEventListener("keydown", close);
-    };
-  }, [open]);
-
   return (
-    <div className="clone" ref={box}>
-      <button type="button" className="pill fill" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <Icon name="copy" />
-        Clone
-        <Icon name="chev" />
-      </button>
-      {open && (
-        <div className="clonepop" role="dialog" aria-label="Clone">
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="fill">
+          <Icon name="copy" />
+          Clone
+          <Icon name="chev" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent className="clonepop" aria-label="Clone">
           <div className="hd">
             <Icon name="term" />
             <b>Clone</b>
@@ -63,22 +53,17 @@ export function CloneButton({ url }: { url: string }) {
               ?
             </Link>
           </div>
-          <div className="seg">
-            <button type="button" aria-pressed={!cli} onClick={() => setCli(false)}>
-              HTTPS
-            </button>
-            <button type="button" aria-pressed={cli} onClick={() => setCli(true)}>
-              CLI
-            </button>
-          </div>
+          <ToggleGroup className="seg" aria-label="Clone format" value={cli ? "cli" : "url"} onValueChange={(v) => setCli(v === "cli")}>
+            <ToggleGroupItem value="url">HTTPS</ToggleGroupItem>
+            <ToggleGroupItem value="cli">CLI</ToggleGroupItem>
+          </ToggleGroup>
           <div className="row">
-            <input readOnly value={value} aria-label={cli ? "Clone command" : "Repository URL"} onFocus={(e) => e.target.select()} />
+            <Input readOnly value={value} aria-label={cli ? "Clone command" : "Repository URL"} onFocus={(e) => e.target.select()} />
             <CopyButton key={value} value={value} />
           </div>
           <p>{cli ? "Run this in your terminal." : "Clone using the web URL."}</p>
-        </div>
-      )}
-    </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 

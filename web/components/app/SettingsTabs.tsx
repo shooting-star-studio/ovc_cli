@@ -6,17 +6,18 @@ import { Icon } from "./bits";
 
 export function SettingsTabs({ tokens }: { tokens: number }) {
   const path = usePathname();
+  const current = (href: string) => (path === href ? "page" : undefined);
   return (
-    <nav className="tabs">
-      <Link href="/settings/profile" className={path === "/settings/profile" ? "on" : undefined}>
+    <nav className="sidenav" aria-label="Settings">
+      <Link href="/settings/profile" aria-current={current("/settings/profile")}>
         <Icon name="user" />
         Profile
       </Link>
-      <Link href="/settings/tokens" className={path === "/settings/tokens" ? "on" : undefined}>
+      <Link href="/settings/tokens" aria-current={current("/settings/tokens")}>
         <Icon name="key" />
         Access tokens<span className="ct">{tokens}</span>
       </Link>
-      <Link href="/settings/appearance" className={path === "/settings/appearance" ? "on" : undefined}>
+      <Link href="/settings/appearance" aria-current={current("/settings/appearance")}>
         <Icon name="sun" />
         Appearance
       </Link>
