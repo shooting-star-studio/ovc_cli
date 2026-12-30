@@ -37,7 +37,7 @@ const TOKEN_PREFIX = "ovc_pat_";
 
 /** Usernames double as the first URL segment, so routes and web pages are reserved. */
 const RESERVED = new Set([
-  "api", "auth", "tokens", "repos", "healthz", "settings", "login", "logout", "signup", "new",
+  "api", "auth", "tokens", "repos", "healthz", "settings", "login", "logout", "signup", "new", "dashboard", "welcome", "install",
   "admin", "static", "_next", "favicon.ico", "robots.txt",
 ]);
 const USERNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;

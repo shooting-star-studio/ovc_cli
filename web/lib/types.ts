@@ -173,6 +173,8 @@ export interface ChangesetList {
   changesets: Changeset[];
   /** Every branch on the server (GET /api/refs), plus any seen on the listed changesets. */
   branches: string[];
+  /** Commit each branch points at (from GET /api/refs); empty on an API without it. */
+  heads: Record<string, string>;
   /** True when the API returned as many changesets as asked for: there may be more. */
   more: boolean;
 }
@@ -202,5 +204,5 @@ export interface TreeEntry {
 }
 
 export type TreeView =
-  | { rev: string; path: string; type: "tree"; entries: TreeEntry[] }
+  | { rev: string; path: string; type: "tree"; entries: TreeEntry[]; size: number }
   | { rev: string; path: string; type: "blob"; blob: { hash: string; size: number; binary: boolean; text: string | null } };

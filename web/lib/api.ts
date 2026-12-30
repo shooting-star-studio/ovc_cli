@@ -121,6 +121,8 @@ function findNode(root: WireTreeNode, path: string): WireTreeNode | null {
   return node;
 }
 
+const treeSize = (n: WireTreeNode): number => (n.type === "blob" ? (n.size ?? 0) : (n.children ?? []).reduce((sum, c) => sum + treeSize(c), 0));
+
 /**
  * For each name in directory `dir`, the newest changeset in `log` (newest first) that added,
  * changed, renamed or deleted it, or anything under it for a directory. Names no listed changeset
@@ -141,6 +143,12 @@ export function lastChanges(log: Changeset[], dir: string, names: string[]): Map
     if (out.size === wanted.size) break;
   }
   return out;
+}
+
+/** True when changeset `c` added, changed, renamed or deleted `path`, or anything under it. */
+export function touches(c: Changeset, path: string): boolean {
+  const hit = (p: string) => p === path || p.startsWith(`${path}/`);
+  return (c.fileChanges ?? []).some((f) => hit(f.path) || (f.oldPath !== undefined && hit(f.oldPath)));
 }
 
 /** Typed calls used by pages. Paths follow the contract in README.md. */
@@ -169,6 +177,7 @@ export const api = {
       head: r.commits.find((c) => c.isHead)?.hash ?? r.commits[0]?.hash ?? null,
       changesets: r.commits.map(toChangeset),
       branches: [...branches].sort(),
+      heads: Object.fromEntries((refs?.branches ?? []).map((b) => [b.name, b.commit])),
       more: r.commits.length >= q.limit,
     };
   },
@@ -203,7 +212,7 @@ export const api = {
       const entries: TreeEntry[] = (node.children ?? [])
         .map((c) => ({ name: c.name, type: c.type, hash: c.hash, size: c.type === "blob" ? c.size : undefined }))
         .sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === "tree" ? -1 : 1));
-      return { rev, path, type: "tree", entries };
+      return { rev, path, type: "tree", entries, size: treeSize(node) };
     }
     const size = node.size ?? 0;
     if (size > MAX_BLOB_BYTES) return { rev, path, type: "blob", blob: { hash: node.hash, size, binary: false, text: null } };

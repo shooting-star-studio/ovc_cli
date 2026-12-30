@@ -5,13 +5,14 @@ import { useState } from "react";
 import { request } from "@/lib/client";
 import type { AccessToken, CreateTokenRequest, CreateTokenReply, Perm, Repo } from "@/lib/types";
 import { CopyField } from "./CopyField";
-import { btn, Card, Empty, ErrorText, input, RoleBadge } from "./ui";
+import { Icon, vars } from "./app/bits";
+import { ago } from "./ui";
 
 const EXPIRY: { label: string; value: CreateTokenRequest["expiresInDays"] }[] = [
-  { label: "7 days", value: 7 },
-  { label: "30 days", value: 30 },
-  { label: "90 days", value: 90 },
-  { label: "No expiry", value: null },
+  { label: "7d", value: 7 },
+  { label: "30d", value: 30 },
+  { label: "90d", value: 90 },
+  { label: "Never", value: null },
 ];
 
 type Choice = Perm | "none";
@@ -81,153 +82,113 @@ export function TokensManager({
   }
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-5 gap-6 items-start">
-      <Card className="lg:col-span-2 space-y-4">
-        <h2 className="text-sm font-semibold text-slate-200">Create access token</h2>
-
-        {created && (
-          <div className="space-y-2 p-3 rounded-xl border border-emerald-500/40 bg-emerald-500/5">
-            <p className="text-xs font-semibold text-emerald-300">
-              Token “{created.name}” created. Copy it now: it will not be shown again.
-            </p>
-            <CopyField value={created.token} highlight />
-            <p className="text-[11px] text-slate-400">Use it with the CLI:</p>
-            <CopyField value={`ovc login ${apiUrl}`} />
-            <button type="button" onClick={() => setCreated(null)} className="text-[11px] text-slate-400 hover:text-slate-200">
-              I have saved it, hide
-            </button>
-          </div>
-        )}
-
-        <form onSubmit={create} className="space-y-4">
-          <label className="block space-y-1">
-            <span className="text-xs font-semibold text-slate-300">Name</span>
-            <input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-              maxLength={64}
-              placeholder="e.g. macbook"
-              className={input}
-            />
-          </label>
-
-          <fieldset className="space-y-1">
-            <legend className="text-xs font-semibold text-slate-300 mb-1">Expires</legend>
-            <div className="grid grid-cols-4 gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800">
-              {EXPIRY.map((o) => (
-                <button
-                  key={o.label}
-                  type="button"
-                  aria-pressed={expiry === o.value}
-                  onClick={() => setExpiry(o.value)}
-                  className={`px-2 py-1 rounded text-xs font-medium transition ${
-                    expiry === o.value ? "bg-sky-600 text-white" : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-                  }`}
-                >
-                  {o.label}
-                </button>
-              ))}
+    <div className="stack-y" style={{ maxWidth: 880 }}>
+      <p className="mute" style={{ margin: 0, maxWidth: "62ch" }}>
+        The ovc CLI signs in with a token instead of your password. Make one per computer, so you can revoke a single one.
+      </p>
+      <div className="card">
+        <div className="in">
+          <form onSubmit={create}>
+            <div className="newtok">
+              <label className="grow">
+                New token
+                <input value={name} onChange={(e) => setName(e.target.value)} required maxLength={64} placeholder="e.g. macbook" />
+              </label>
+              <div className="opts" role="group" aria-label="Expires">
+                {EXPIRY.map((o) => (
+                  <button key={o.label} type="button" aria-pressed={expiry === o.value} onClick={() => setExpiry(o.value)}>
+                    {o.label}
+                  </button>
+                ))}
+              </div>
+              <button type="submit" disabled={busy} className="pill fill">
+                <Icon name="key" />
+                {busy ? "Creating…" : "Create access token"}
+              </button>
+              {expiry === null && <small style={{ width: "100%", color: "var(--y)" }}>A token without expiry stays valid until you revoke it.</small>}
             </div>
-            {expiry === null && <p className="text-[11px] text-amber-400">A token without expiry stays valid until you revoke it.</p>}
-          </fieldset>
 
-          <fieldset className="space-y-2">
-            <legend className="text-xs font-semibold text-slate-300 mb-1">Repository access</legend>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="radio" checked={allRepos} onChange={() => setAllRepos(true)} className="accent-sky-500" />
-              All my repositories
-            </label>
-            {allRepos && (
-              <div className="pl-6">
-                <PermSelect value={allPerm} onChange={(v) => setAllPerm(v as Perm)} allowNone={false} />
+            <div className="form" style={{ borderBottom: "1px solid var(--line)" }}>
+              <div className="row sm">
+                <label style={{ display: "flex", alignItems: "center" }}>
+                  <input type="radio" checked={allRepos} onChange={() => setAllRepos(true)} style={{ minHeight: 0, accentColor: "#fff" }} />
+                  All my repositories
+                </label>
+                <label style={{ display: "flex", alignItems: "center" }}>
+                  <input type="radio" checked={!allRepos} onChange={() => setAllRepos(false)} style={{ minHeight: 0, accentColor: "#fff" }} />
+                  Only selected repositories
+                </label>
+                {allRepos && <PermSelect value={allPerm} onChange={(v) => setAllPerm(v as Perm)} allowNone={false} />}
               </div>
-            )}
-            <label className="flex items-center gap-2 text-sm">
-              <input type="radio" checked={!allRepos} onChange={() => setAllRepos(false)} className="accent-sky-500" />
-              Only selected repositories
-            </label>
-            {!allRepos && (
-              <div className="pl-6 space-y-1.5 max-h-64 overflow-y-auto">
-                {repos.length === 0 && <p className="text-xs text-slate-500">You have no repositories yet.</p>}
-                {repos.map((r) => {
-                  const full = `${r.owner}/${r.name}`;
-                  return (
-                    <div key={r.id} className="flex items-center justify-between gap-2 text-sm">
-                      <span className="truncate font-mono text-xs text-slate-300">{full}</span>
-                      <PermSelect
-                        value={chosen[full] ?? "none"}
-                        onChange={(v) => setChosen((c) => ({ ...c, [full]: v }))}
-                        allowNone
-                        label={`Access to ${full}`}
-                      />
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-            <p className="text-[11px] text-slate-500">
-              A token never grants more than your own role on a repository. If you lose access to a repository, the token loses it too.
-            </p>
-          </fieldset>
+              {!allRepos && (
+                <div style={{ maxHeight: 260, overflowY: "auto", display: "grid", gap: 8 }}>
+                  {repos.length === 0 && <small>You have no repositories yet.</small>}
+                  {repos.map((r) => {
+                    const full = `${r.owner}/${r.name}`;
+                    return (
+                      <div key={r.id} className="row sm" style={{ justifyContent: "space-between" }}>
+                        <code>{full}</code>
+                        <PermSelect value={chosen[full] ?? "none"} onChange={(v) => setChosen((c) => ({ ...c, [full]: v }))} allowNone label={`Access to ${full}`} />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              <small>A token never grants more than your own role on a repository. If you lose access to a repository, the token loses it too.</small>
+              {error && (
+                <p className="err" role="alert">
+                  {error}
+                </p>
+              )}
+            </div>
+          </form>
 
-          <ErrorText>{error}</ErrorText>
-          <button type="submit" disabled={busy} className={`${btn.primary} w-full`}>
-            {busy ? "Creating…" : "Create access token"}
-          </button>
-        </form>
-      </Card>
+          {created && (
+            <div className="reveal">
+              <b>✓ Token “{created.name}” created. Copy it now: it is shown only once.</b>
+              <CopyField value={created.token} highlight />
+              <small>Then sign in with the CLI and paste it:</small>
+              <CopyField value={`ovc login ${apiUrl}`} />
+              <button type="button" onClick={() => setCreated(null)} className="more">
+                I have saved it, hide
+              </button>
+            </div>
+          )}
 
-      <Card className="lg:col-span-3 space-y-4">
-        <h2 className="text-sm font-semibold text-slate-200 flex items-center gap-2">
-          Your tokens <span className="text-xs px-2 py-0.5 rounded bg-slate-800 text-slate-300">{tokens.length}</span>
-        </h2>
-        {tokens.length === 0 ? (
-          <Empty>No access tokens yet. Create one to use the ovc CLI.</Empty>
-        ) : (
-          <ul className="divide-y divide-slate-800">
+          <div className="tlist">
+            {tokens.length === 0 && <p className="note">No access tokens yet. Create one to use the ovc CLI.</p>}
             {tokens.map((t) => {
-              const expired = t.expiresAt !== null && new Date(t.expiresAt).getTime() < now;
+              const end = t.expiresAt === null ? null : Date.parse(t.expiresAt);
+              const days = end === null ? null : Math.ceil((end - now) / 86_400_000);
+              const left = end === null ? 100 : Math.max(0, Math.min(100, ((end - now) / (end - Date.parse(t.createdAt))) * 100));
               return (
-                <li key={t.id} className="py-3 flex items-start justify-between gap-4">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-sm">{t.name}</span>
-                      <code className="text-[11px] font-mono text-slate-500">{t.hint}…</code>
-                      {expired && (
-                        <span className="px-2 py-0.5 text-[10px] font-bold rounded border bg-rose-500/15 text-rose-300 border-rose-500/40">
-                          EXPIRED
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex flex-wrap gap-1">
-                      {t.scopes.map((s) => (
-                        <span key={s.repo} className="flex items-center gap-1 text-[11px] font-mono text-slate-300 bg-slate-950 border border-slate-800 rounded px-1.5 py-0.5">
-                          {s.repo === "*" ? "all repositories" : s.repo}
-                          <RoleBadge role={s.perm} />
-                        </span>
-                      ))}
-                    </div>
-                    <p className="text-[11px] text-slate-500">
-                      Created {day(t.createdAt)} · {t.expiresAt ? `${expired ? "expired" : "expires"} ${day(t.expiresAt)}` : "never expires"} ·{" "}
-                      {t.lastUsedAt ? `last used ${day(t.lastUsedAt)}` : "never used"}
-                    </p>
+                <div key={t.id} className="tok">
+                  <span className="ic">
+                    <Icon name="term" />
+                  </span>
+                  <div>
+                    <b>{t.name}</b>
+                    <small>
+                      <code>{t.hint}…</code> · {t.lastUsedAt ? `used ${ago(t.lastUsedAt)}` : "never used"}
+                    </small>
+                    <small>{t.scopes.map((s) => `${s.repo === "*" ? "all repositories" : s.repo} (${s.perm})`).join(", ")}</small>
                   </div>
-                  <button type="button" onClick={() => revoke(t)} disabled={revoking === t.id} className={btn.danger}>
+                  <div className="exp" style={vars({ "--w": `${left}%`, "--c": days === null ? "var(--v)" : days <= 7 ? "var(--y)" : "var(--g)" })}>
+                    {days === null ? "never expires" : days <= 0 ? "expired" : `expires in ${days} day${days === 1 ? "" : "s"}`}
+                    <i />
+                  </div>
+                  <button type="button" onClick={() => revoke(t)} disabled={revoking === t.id} className="rev">
                     {revoking === t.id ? "Revoking…" : "Revoke"}
                   </button>
-                </li>
+                </div>
               );
             })}
-          </ul>
-        )}
-      </Card>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
-
-const day = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
 function PermSelect({
   value,
@@ -245,7 +206,7 @@ function PermSelect({
       aria-label={label}
       value={value}
       onChange={(e) => onChange(e.target.value as Choice)}
-      className="px-2 py-1 text-xs rounded-lg bg-slate-950 border border-slate-700 text-slate-200 focus:outline-none focus:border-sky-500"
+      className="sel"
     >
       {allowNone && <option value="none">No access</option>}
       <option value="read">Read</option>

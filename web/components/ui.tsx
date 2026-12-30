@@ -1,39 +1,39 @@
-// Small presentational pieces, styled after the old dashboard (slate + sky, Tailwind).
+// Small presentational pieces in the black-and-white SpaceX-style theme: ghost pill buttons, hairline cards.
 
 import type { ReactNode } from "react";
 import type { DiffStatus, FileStatus, Role } from "@/lib/types";
 
+const pill =
+  "inline-flex items-center justify-center gap-1.5 rounded-full border text-[11px] font-bold uppercase tracking-[0.12em] transition disabled:opacity-40 disabled:cursor-not-allowed";
+
 export const btn = {
-  primary:
-    "inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-semibold rounded-lg bg-sky-600 hover:bg-sky-500 text-white shadow-lg shadow-sky-600/20 transition disabled:opacity-50 disabled:cursor-not-allowed",
-  secondary:
-    "inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-sm font-medium rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 transition disabled:opacity-50",
-  danger:
-    "inline-flex items-center justify-center gap-1.5 px-2.5 py-1 text-xs font-semibold rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/30 text-rose-300 transition disabled:opacity-50",
+  primary: `${pill} px-5 py-2.5 border-white text-white hover:bg-white hover:text-black`,
+  secondary: `${pill} px-4 py-2 border-slate-700 text-slate-300 hover:border-white hover:text-white`,
+  danger: `${pill} px-3.5 py-1.5 border-rose-500/50 text-rose-300 hover:bg-rose-500 hover:border-rose-500 hover:text-black`,
 };
 
 export const input =
-  "w-full px-3 py-2 text-sm rounded-lg bg-slate-950 border border-slate-700 text-slate-100 placeholder-slate-500 focus:outline-none focus:border-sky-500";
+  "w-full px-4 py-2.5 text-sm rounded bg-black border border-slate-700 text-white placeholder-slate-600 focus:outline-none focus:border-white transition";
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-  const pad = /(^|\s)p-\d/.test(className) ? "" : "p-5";
-  return <div className={`${pad} rounded-2xl bg-slate-900 border border-slate-800 shadow-xl ${className}`}>{children}</div>;
+  const pad = /(^|\s)p-\d/.test(className) ? "" : "p-6";
+  return <div className={`${pad} rounded bg-slate-900 border border-slate-800 ${className}`}>{children}</div>;
 }
 
 const ROLE_COLORS: Record<Role, string> = {
-  owner: "bg-purple-500/15 text-purple-300 border-purple-500/40",
-  write: "bg-sky-500/15 text-sky-300 border-sky-500/40",
-  read: "bg-slate-800 text-slate-300 border-slate-700",
+  owner: "bg-white text-black border-white",
+  write: "text-white border-white/70",
+  read: "text-slate-400 border-slate-700",
 };
 
 export function RoleBadge({ role }: { role: Role }) {
-  return <span className={`px-2 py-0.5 text-[10px] font-bold uppercase rounded border ${ROLE_COLORS[role]}`}>{role}</span>;
+  return <span className={`px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] rounded-full border ${ROLE_COLORS[role]}`}>{role}</span>;
 }
 
-const ADDED = "bg-emerald-500/20 text-emerald-300 border-emerald-500/40";
-const MODIFIED = "bg-amber-500/20 text-amber-300 border-amber-500/40";
-const DELETED = "bg-rose-500/20 text-rose-300 border-rose-500/40";
-const OTHER = "bg-indigo-500/20 text-indigo-300 border-indigo-500/40";
+const ADDED = "text-emerald-300 border-emerald-500/50";
+const MODIFIED = "text-amber-300 border-amber-500/50";
+const DELETED = "text-rose-300 border-rose-500/50";
+const OTHER = "text-slate-300 border-slate-600";
 
 /** Changeset fileChanges use A/M/D/R; the diff endpoint uses words. */
 const STATUS: Record<FileStatus | DiffStatus, [string, string]> = {
@@ -49,14 +49,14 @@ const STATUS: Record<FileStatus | DiffStatus, [string, string]> = {
 
 export function StatusBadge({ status }: { status: FileStatus | DiffStatus }) {
   const [label, cls] = STATUS[status];
-  return <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${cls}`}>{label}</span>;
+  return <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold tracking-[0.1em] border ${cls}`}>{label}</span>;
 }
 
 export function Avatar({ name, size = 9 }: { name: string; size?: 6 | 9 }) {
   const cls = size === 6 ? "w-6 h-6 text-[10px]" : "w-9 h-9 text-xs";
   return (
     <span
-      className={`${cls} shrink-0 rounded-full bg-gradient-to-tr from-sky-500 to-indigo-600 flex items-center justify-center font-bold text-white shadow-md`}
+      className={`${cls} shrink-0 rounded-full border border-slate-600 bg-black flex items-center justify-center font-bold text-white`}
     >
       {(name.trim()[0] ?? "?").toUpperCase()}
     </span>
@@ -65,7 +65,7 @@ export function Avatar({ name, size = 9 }: { name: string; size?: 6 | 9 }) {
 
 export function Hash({ value, length = 8 }: { value: string; length?: number }) {
   return (
-    <code className="font-mono text-[11px] text-sky-400 font-bold bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
+    <code className="font-mono text-[11px] text-white font-semibold bg-black px-1.5 py-0.5 rounded border border-slate-700">
       {value.slice(0, length)}
     </code>
   );
@@ -108,11 +108,11 @@ export function When({ iso }: { iso: string }) {
 
 export function ErrorText({ children }: { children: ReactNode }) {
   if (!children) return null;
-  return <p className="text-sm text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded-lg px-3 py-2">{children}</p>;
+  return <p className="text-sm text-rose-400 bg-rose-500/10 border border-rose-500/30 rounded px-4 py-2.5">{children}</p>;
 }
 
 export function Empty({ children }: { children: ReactNode }) {
-  return <div className="text-slate-500 italic p-6 border border-dashed border-slate-800 rounded-xl text-sm">{children}</div>;
+  return <div className="text-slate-500 italic p-6 border border-dashed border-slate-700 rounded text-sm">{children}</div>;
 }
 
 export function formatBytes(n: number) {

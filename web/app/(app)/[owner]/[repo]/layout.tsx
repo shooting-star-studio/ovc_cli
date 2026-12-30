@@ -1,7 +1,9 @@
 import Link from "next/link";
+import { colorOf, Icon, RoleTag, vars } from "@/components/app/bits";
+import { CloneButton } from "@/components/app/buttons";
 import { RepoTabs } from "@/components/RepoTabs";
-import { RoleBadge } from "@/components/ui";
 import { api } from "@/lib/api";
+import { publicApiUrl } from "@/lib/config";
 
 export default async function RepoLayout({
   children,
@@ -12,27 +14,34 @@ export default async function RepoLayout({
 }) {
   const { owner, repo: name } = await params;
   const repo = await api.repo(owner, name);
+  const [list, members] = await Promise.all([api.changesets(owner, name, { branch: repo.defaultBranch, limit: 500 }), api.members(owner, name)]);
   const base = `/${repo.owner}/${repo.name}`;
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-4 border-b border-slate-800">
+    <>
+      <div className="rhead rise" style={vars({ "--c": colorOf(`${repo.owner}/${repo.name}`) })}>
+        <span className="big">
+          <Icon name="repo" />
+        </span>
         <div>
-          <div className="flex items-center gap-3">
-            <h1 className="text-2xl font-bold tracking-tight">
-              <span className="text-slate-400 font-normal">{repo.owner} / </span>
-              <Link href={base} className="hover:underline">
-                {repo.name}
-              </Link>
-            </h1>
-            <RoleBadge role={repo.role} />
-            <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-slate-800 text-slate-400 border border-slate-700">
-              Private
+          <h1>
+            <span>
+              <span className="own">{repo.owner} /</span>{" "}
+              <Link href={base}>{repo.name}</Link>
             </span>
-          </div>
+            <RoleTag role={repo.role} />
+            <span className="tag">Private</span>
+          </h1>
         </div>
-        <RepoTabs base={base} defaultBranch={repo.defaultBranch} />
+        <div className="acts">
+          <Link className="pill" href={`${base}/history`}>
+            <Icon name="clock" />
+            History
+          </Link>
+          {list.head && <CloneButton url={`${publicApiUrl()}/${repo.owner}/${repo.name}`} />}
+        </div>
       </div>
+      <RepoTabs base={base} changesets={list.more ? "500+" : String(list.changesets.length)} branches={list.branches.length} members={members.length} owner={repo.role === "owner"} />
       {children}
-    </div>
+    </>
   );
 }
