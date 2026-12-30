@@ -11,7 +11,7 @@
 #     the chart's `releases` Ingress serves it as https://<web host>/install.sh and /releases/...
 #   - user ovc-releases that may only write to ovc-releases/*
 #   - Secret ovc-releases (S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY) in namespace ovc-server-prod,
-#     read over SSH by deploy/scripts/publish-release.sh in the release workflow
+#     read by deploy/scripts/publish-release.sh in the release workflow
 set -euo pipefail
 M=(kubectl -n registry exec -i minio-0 --)
 BUCKET=ovc-releases

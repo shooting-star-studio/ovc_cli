@@ -3,6 +3,7 @@
 #   check tag -> build (5 targets, in parallel) -> attach the files -> copy them to SILO -> mark the release latest
 # SILO is the public bucket ovc-releases on the VPS MinIO, served as https://ovc.shootingstarslab.tech/install.sh,
 # /install.ps1 and /releases/<tag>/... (deploy/scripts/publish-release.sh; one-time setup: docs/ci-cd.md).
+# The copy to SILO runs on the self-hosted runner on the VPS ([self-hosted, ovc-vps]); the rest is GitHub-hosted.
 # Unticking "latest" keeps install.sh/install.ps1 on the previous release while this one has no files yet.
 # If a build fails, the release stays without files and not latest: fix and re-run the failed jobs, or delete
 # the release and its tag. Actions > release > Run workflow builds without touching any release (dry run).
@@ -99,7 +100,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
-        with: { path: dist, merge-multiple: true }
+        with: { path: dist, pattern: "ovc-*", merge-multiple: true }
       - name: Checksums
         run: |
           cp client/installation/install.sh client/installation/install.ps1 dist/
@@ -110,39 +111,52 @@ jobs:
         run: |
           gh release upload "$VERSION" --repo "$GITHUB_REPOSITORY" --clobber \
             dist/*.tar.gz dist/*.zip dist/SHA256SUMS dist/install.sh dist/install.ps1
-      - name: SSH key
-        env:
-          VPS_SSH_KEY: ${{ secrets.REGISTRY_SSH_KEY }}
-          VPS_KNOWN_HOSTS: ${{ secrets.REGISTRY_KNOWN_HOSTS }}
-        run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/id_ed25519 && chmod 600 ~/.ssh/id_ed25519
-          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
-      # Copies the same files to SILO. A pre-release only moves `beta`; a release also moves `latest`
-      # and replaces /install.sh and /install.ps1.
+      # the same files, for the silo job
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-files
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0 # already archives
+          overwrite: true # so the job can be re-run
+
+  # Copies the same files to SILO. A pre-release only moves `beta`; a release also moves `latest`
+  # and replaces /install.sh and /install.ps1.
+  silo:
+    needs: attach
+    runs-on: [self-hosted, ovc-vps]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4 # also cleans dist/ left by an earlier release
+      - uses: actions/download-artifact@v4
+        with: { name: release-files, path: dist }
       - name: Copy the files to SILO
-        timeout-minutes: 15
         env:
-          VPS_HOST: ${{ secrets.REGISTRY_HOST }}
-          VPS_USER: ${{ secrets.REGISTRY_USER }}
-          VPS_PORT: ${{ vars.REGISTRY_PORT || '22' }}
           PRERELEASE: ${{ github.event.release.prerelease }}
-        run: deploy/scripts/publish-release.sh "$VERSION" dist $([ "$PRERELEASE" = true ] && echo --prerelease)
+        run: deploy/scripts/publish-release.sh "$VERSION" dist --local $([ "$PRERELEASE" = true ] && echo --prerelease)
+
+  # GitHub-hosted: checks the URLs from outside the VPS, and the VPS has no gh
+  latest:
+    needs: silo
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      PRERELEASE: ${{ github.event.release.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
       - name: Public check
         timeout-minutes: 2
-        env:
-          PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           base=https://ovc.shootingstarslab.tech
           curl -fsS --max-time 20 --retry 3 --retry-all-errors "$base/releases/$VERSION/SHA256SUMS"
           if [ "$PRERELEASE" != true ]; then
             [ "$(curl -fsS --max-time 20 --retry 3 --retry-all-errors "$base/releases/latest" | tr -d '[:space:]')" = "$VERSION" ]
-            curl -fsS --max-time 20 --retry 3 --retry-all-errors "$base/install.sh" | cmp - dist/install.sh
+            curl -fsS --max-time 20 --retry 3 --retry-all-errors "$base/install.sh" | cmp - client/installation/install.sh
           fi
       - name: Mark the release latest
         env:
           GH_TOKEN: ${{ github.token }}
-          PRERELEASE: ${{ github.event.release.prerelease }}
         run: |
           # pre-releases can't be latest; plain installs keep skipping them
           [ "$PRERELEASE" = true ] || gh release edit "$VERSION" --repo "$GITHUB_REPOSITORY" --latest
