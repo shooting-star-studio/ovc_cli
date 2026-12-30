@@ -61,6 +61,16 @@ export async function sessionId(): Promise<string | null> {
   return (await cookies()).get(SESSION_COOKIE)?.value ?? null;
 }
 
+/** For public pages: true while the API still accepts the session cookie. Never redirects. */
+export async function signedIn(): Promise<boolean> {
+  const sid = await sessionId();
+  if (!sid) return false;
+  return callApi("/auth/me", {}, sid).then(
+    (res) => res.ok,
+    () => false,
+  );
+}
+
 async function errorOf(res: Response): Promise<ApiError> {
   let message = res.statusText || `HTTP ${res.status}`;
   try {

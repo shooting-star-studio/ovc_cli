@@ -4,6 +4,7 @@ import { Nunito, Recursive } from "next/font/google";
 import { HeroTerminal } from "@/components/landing/HeroTerminal";
 import { Pipeline } from "@/components/landing/Pipeline";
 import { ThemeSwitch } from "@/components/ThemeToggle";
+import { signedIn } from "@/lib/api";
 import { installUrl, publicApiUrl } from "@/lib/config";
 import "./landing.css";
 
@@ -45,7 +46,8 @@ function stars() {
   });
 }
 
-export default function LandingPage() {
+export default async function LandingPage() {
+  const member = await signedIn();
   const api = publicApiUrl();
   const install = installUrl();
   const words: [string, number, boolean?][] = [
@@ -65,12 +67,19 @@ export default function LandingPage() {
           </Link>
           <nav>
             <ThemeSwitch />
-            <Link className="link" href="/login">
-              Log in
+            <Link className="link" href="/dashboard">
+              Repositories
             </Link>
-            <Link className="pill fill" href="/signup">
-              Sign up
-            </Link>
+            {!member && (
+              <>
+                <Link className="link" href="/login">
+                  Log in
+                </Link>
+                <Link className="pill fill" href="/signup">
+                  Sign up
+                </Link>
+              </>
+            )}
           </nav>
         </div>
       </header>
@@ -129,12 +138,20 @@ export default function LandingPage() {
             </h1>
             <p className="lead">Commit, push and merge any file, straight from a folder on your computer.</p>
             <div className="cta">
-              <Link className="pill fill" href="/signup">
-                Get started free {arrow}
-              </Link>
-              <Link className="pill" href="/login">
-                Log in
-              </Link>
+              {member ? (
+                <Link className="pill fill" href="/dashboard">
+                  Repositories {arrow}
+                </Link>
+              ) : (
+                <>
+                  <Link className="pill fill" href="/signup">
+                    Get started free {arrow}
+                  </Link>
+                  <Link className="pill" href="/login">
+                    Log in
+                  </Link>
+                </>
+              )}
             </div>
             <HeroTerminal remote={`${api}/admin/ovc`} />
           </div>
@@ -181,8 +198,8 @@ export default function LandingPage() {
           <div className="wrap">
             <h2>Ready for your first push?</h2>
             <p className="copy">Free to start. Your first repository takes under a minute.</p>
-            <Link className="pill fill" href="/signup">
-              Create an account
+            <Link className="pill fill" href={member ? "/dashboard" : "/signup"}>
+              {member ? "Repositories" : "Create an account"}
             </Link>
           </div>
         </section>
@@ -205,8 +222,14 @@ export default function LandingPage() {
             <div>
               <b>Start</b>
               <Link href="/install">Install</Link>
-              <Link href="/signup">Sign up</Link>
-              <Link href="/login">Log in</Link>
+              {member ? (
+                <Link href="/dashboard">Repositories</Link>
+              ) : (
+                <>
+                  <Link href="/signup">Sign up</Link>
+                  <Link href="/login">Log in</Link>
+                </>
+              )}
             </div>
           </div>
           <div className="legal">
