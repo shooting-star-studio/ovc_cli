@@ -97,3 +97,39 @@ test("push uploads every level of nested folders", async () => {
     await rm(clientDir, { recursive: true, force: true });
   }
 });
+
+test("push resends an upload batch the proxy dropped", async () => {
+  const serverDir = await mkdtemp(join(tmpdir(), "ovc-server-"));
+  const clientDir = await mkdtemp(join(tmpdir(), "ovc-client-"));
+  const serverRepo = await Repository.init(serverDir);
+  const server = createServer(serverDir, 0);
+  // Stands in for ingress-nginx: the first upload gets a 502, everything else goes through.
+  let dropped = 0;
+  const proxy = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname.endsWith("/upload-objects") && dropped++ === 0) return new Response("bad gateway", { status: 502 });
+      return fetch(`http://localhost:${server.port}${url.pathname}${url.search}`, {
+        method: req.method,
+        headers: req.headers,
+        body: req.method === "GET" ? undefined : await req.arrayBuffer(),
+      });
+    },
+  });
+  try {
+    const clientRepo = await Repository.init(clientDir);
+    await Bun.write(join(clientDir, "a.txt"), "hello a");
+    await clientRepo.add(["."]);
+    const c1 = (await clientRepo.commit("commit 1"))!;
+    const res = await push(clientRepo, `http://localhost:${proxy.port}`, "main");
+    expect(res.pushed).toBe(true);
+    expect(dropped).toBe(2);
+    expect(await serverRepo.headCommit()).toBe(c1);
+  } finally {
+    proxy.stop();
+    server.stop();
+    await rm(serverDir, { recursive: true, force: true });
+    await rm(clientDir, { recursive: true, force: true });
+  }
+});

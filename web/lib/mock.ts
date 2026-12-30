@@ -582,6 +582,8 @@ async function route(req: Request): Promise<Response> {
           newBlobHash: b?.hash ?? null,
           additions: hunks.filter((h) => h.type === "add").length,
           deletions: hunks.filter((h) => h.type === "del").length,
+          binary: false,
+          truncated: 0,
           hunks,
         });
       }

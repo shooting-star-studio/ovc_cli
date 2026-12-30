@@ -22,8 +22,15 @@ export type SyncOptions = { token?: string };
 const headersFor = (url: string, token?: string): Record<string, string> =>
   token ? { Authorization: `Bearer ${token}` } : authHeaders(url);
 
-/** Upload batch size, as base64 bytes: well under Cloudflare's 100MB request limit. */
-export const UPLOAD_BATCH_BYTES = 20 * 1024 * 1024;
+/**
+ * Upload batch size, as base64 bytes: well under Cloudflare's 100MB request limit, and small enough
+ * that a slow uplink finishes one before ingress-nginx's 60s client_body_timeout.
+ */
+export const UPLOAD_BATCH_BYTES = 8 * 1024 * 1024;
+
+/** Statuses a proxy returns when a request stalled or the upstream blinked: worth resending. */
+const RETRY_STATUS = new Set([408, 502, 503, 504]);
+const UPLOAD_ATTEMPTS = 3;
 
 /** GET with the token for `url`'s server. */
 const get = (url: string, token?: string) => fetch(url, { headers: headersFor(url, token) });
@@ -213,6 +220,22 @@ async function localHeads(ovc: string): Promise<string[]> {
 export type PushResult ={ pushed: boolean; message: string; objectsCount?: number; batches?: number };
 
 /**
+ * postJson, resent on network errors and RETRY_STATUS with a growing pause. Only for idempotent
+ * requests: object uploads are content-addressed, so a resent batch the server half-stored is harmless.
+ */
+async function postWithRetry(url: string, body: unknown, token?: string): Promise<Response> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const res = await postJson(url, body, token);
+      if (res.ok || !RETRY_STATUS.has(res.status) || attempt === UPLOAD_ATTEMPTS) return res;
+    } catch (e) {
+      if (attempt === UPLOAD_ATTEMPTS) throw e;
+    }
+    await new Promise((r) => setTimeout(r, 1000 * attempt));
+  }
+}
+
+/**
  * Pushes `commit` (default: the repository's HEAD commit) to `branch` on the remote. Given only an
  * .ovc path, pass `commit`: there is no Repository to read HEAD from.
  */
@@ -241,14 +264,14 @@ export async function push(
   if (!checkRes.ok) throw httpFailure("Object negotiation failed", remoteUrl, checkRes.status, await errorOf(checkRes));
   const { missing } = (await checkRes.json()) as { missing: string[] };
 
-  // 3. Upload them as base64 of the stored (compressed) bytes, in batches of ~20MB
+  // 3. Upload them as base64 of the stored (compressed) bytes, in batches of ~8MB
   const limit = opts.batchBytes ?? UPLOAD_BATCH_BYTES;
   let batch: { hash: string; data: string }[] = [];
   let batchBytes = 0;
   let batches = 0;
   const flush = async () => {
     if (!batch.length) return;
-    const uploadRes = await postJson(`${api}/upload-objects`, { objects: batch }, token);
+    const uploadRes = await postWithRetry(`${api}/upload-objects`, { objects: batch }, token);
     if (!uploadRes.ok) throw httpFailure("Object upload failed", remoteUrl, uploadRes.status, await errorOf(uploadRes));
     batch = [];
     batchBytes = 0;

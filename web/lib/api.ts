@@ -179,7 +179,7 @@ export const api = {
       changeset: toChangeset(r.commit),
       summary: r.summary,
       files: r.files.map((f) => {
-        const binary = f.hunks.some((h) => looksBinary(h.text));
+        const binary = f.binary || f.hunks.some((h) => looksBinary(h.text));
         const shown = binary ? [] : f.hunks.slice(0, MAX_DIFF_LINES);
         return {
           path: f.path,
@@ -187,7 +187,7 @@ export const api = {
           additions: f.additions,
           deletions: f.deletions,
           binary,
-          truncated: binary ? 0 : f.hunks.length - shown.length,
+          truncated: binary ? 0 : f.truncated + f.hunks.length - shown.length,
           hunks: shown.map((h) => ({ type: h.type === "same" ? "ctx" : h.type, text: h.text })),
         };
       }),
