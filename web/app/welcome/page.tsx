@@ -9,7 +9,7 @@ import "./landing.css";
 
 // Visitors to / are rewritten here by proxy.ts.
 export const metadata: Metadata = {
-  title: { absolute: "ovc · Omie Version Control" },
+  title: { absolute: "Omie Version Control" },
   description: "Commit, push and merge any file, straight from a folder on your computer.",
 };
 // The commands shown come from runtime env (OVC_INSTALL_URL).

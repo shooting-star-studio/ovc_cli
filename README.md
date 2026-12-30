@@ -98,6 +98,9 @@ Version control, inside a mount or in a plain folder after `ovc init`:
 - `ovc checkout` works only in plain folders for now.
 - `ovc pull` fast-forwards when it can. When you and the server both have new
   commits it merges them (`--rebase` replays yours on top instead).
+- `ovc revert <commit>` makes a new commit that undoes that one; history is kept, so
+  push it as usual. For a merge commit add `-m 1` or `-m 2` (the parent to go back to).
+  After a conflict, fix the files and run `ovc commit`, or `ovc revert --abort`.
 - `ovc merge <branch|commit>` makes a two-parent commit. After a conflict, fix
   the files and run `ovc commit` (no `-m` needed), or `ovc merge --abort`.
 - `ovc rebase <upstream>` replays your commits one by one. After a conflict,

@@ -123,10 +123,10 @@ kbd{font:600 11px var(--font-recursive),monospace;border:1px solid var(--line2);
 .cmd code{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--cool)}
 .cmd code span{color:var(--v)}
 /* repository */
-.rhead{display:flex;align-items:flex-start;gap:18px;flex-wrap:wrap;margin-bottom:22px}
-.rhead .big{width:56px;height:56px;border-radius:16px;display:grid;place-items:center;background:color-mix(in srgb,var(--c) 16%,light-dark(#ffffff,#000));color:var(--c);border:1px solid color-mix(in srgb,var(--c) 35%,transparent)}
-.rhead .big .i{width:24px;height:24px}
-.rhead h1{font:800 clamp(32px,3.6vw,46px)/1 var(--font-nunito),sans-serif;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.rhead{display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:22px}
+.rhead .big{width:42px;height:42px;border-radius:12px;display:grid;place-items:center;background:color-mix(in srgb,var(--c) 16%,light-dark(#ffffff,#000));color:var(--c);border:1px solid color-mix(in srgb,var(--c) 35%,transparent)}
+.rhead .big .i{width:20px;height:20px}
+.rhead h1{min-height:42px;font:800 clamp(22px,2vw,26px)/1.2 var(--font-nunito),sans-serif;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 .rhead h1 .own{font-weight:300;color:var(--dim)}
 .rhead p{margin:8px 0 0;color:var(--mute)}
 .rhead .acts{margin-left:auto;display:flex;gap:10px;flex-wrap:wrap}
