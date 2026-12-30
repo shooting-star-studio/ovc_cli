@@ -86,7 +86,7 @@ export function TokensManager({
         <h2 className="text-sm font-semibold text-slate-200">Create access token</h2>
 
         {created && (
-          <div className="space-y-2 p-3 rounded-xl border border-emerald-500/40 bg-emerald-500/5">
+          <div className="space-y-2 p-3 rounded border border-emerald-500/40 bg-emerald-500/5">
             <p className="text-xs font-semibold text-emerald-300">
               Token “{created.name}” created. Copy it now: it will not be shown again.
             </p>
@@ -122,7 +122,7 @@ export function TokensManager({
                   aria-pressed={expiry === o.value}
                   onClick={() => setExpiry(o.value)}
                   className={`px-2 py-1 rounded text-xs font-medium transition ${
-                    expiry === o.value ? "bg-sky-600 text-white" : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+                    expiry === o.value ? "bg-white text-black" : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
                   }`}
                 >
                   {o.label}

@@ -7,7 +7,7 @@ export function FileDiffCard({ file, id }: { file: FileDiff; id: string }) {
   let oldNo = 1;
   let newNo = 1;
   return (
-    <div id={id} className="rounded-xl border border-slate-800 bg-slate-950 overflow-hidden shadow-lg scroll-mt-4">
+    <div id={id} className="rounded border border-slate-800 bg-slate-950 overflow-hidden scroll-mt-4">
       <div className="p-3 bg-slate-900/90 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <span className="font-mono font-bold text-slate-100 text-xs break-all">{file.path}</span>

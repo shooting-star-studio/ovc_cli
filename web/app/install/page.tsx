@@ -23,7 +23,7 @@ export default async function InstallPage() {
       <Logo />
       <div className="w-full max-w-2xl flex flex-col gap-4">
         <div className="text-center">
-          <h1 className="text-xl font-semibold">Install ovc</h1>
+          <h1 className="text-3xl sm:text-5xl font-extrabold">Install ovc</h1>
           <p className="mt-1 text-sm text-slate-400">
             Paste this in a terminal. Run it again to upgrade.
           </p>

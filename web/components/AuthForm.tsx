@@ -39,7 +39,7 @@ export function AuthForm({ mode, next }: { mode: "login" | "signup"; next: strin
   return (
     <Card className="space-y-5">
       <div>
-        <h1 className="text-lg font-bold">{signup ? "Create your account" : "Sign in to ovc"}</h1>
+        <h1 className="text-2xl font-extrabold">{signup ? "Create your account" : "Sign in to ovc"}</h1>
         <p className="text-xs text-slate-400 mt-1">
           {signup ? "Then create an access token for the ovc CLI." : "Use your ovc username and password."}
         </p>

@@ -143,7 +143,7 @@ export default async function TreePage({ params }: Props) {
           </Card>
         )
       ) : (
-        <div className="rounded-xl border border-slate-800 bg-slate-950 overflow-hidden shadow-lg">
+        <div className="rounded border border-slate-800 bg-slate-950 overflow-hidden">
           <div className="p-3 bg-slate-900/90 border-b border-slate-800 flex items-center justify-between text-xs">
             <span className="font-mono font-bold text-slate-100">{segments[segments.length - 1]}</span>
             <span className="flex items-center gap-3 text-slate-400">

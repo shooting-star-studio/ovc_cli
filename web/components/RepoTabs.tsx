@@ -11,13 +11,14 @@ export function RepoTabs({ base, defaultBranch }: { base: string; defaultBranch:
     { href: `${base}/settings/members`, label: "Settings", active: path.startsWith(`${base}/settings/`) },
   ];
   return (
-    <nav className="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-800 text-xs w-fit">
+    <nav className="flex items-center gap-6 text-xs w-fit">
       {tabs.map((t) => (
         <Link
           key={t.label}
           href={t.href}
-          className={`px-3 py-1.5 rounded font-semibold transition ${
-            t.active ? "bg-sky-600 text-white" : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
+          aria-current={t.active ? "page" : undefined}
+          className={`py-2 font-bold uppercase tracking-[0.12em] border-b transition ${
+            t.active ? "border-white text-white" : "border-transparent text-slate-400 hover:text-white"
           }`}
         >
           {t.label}

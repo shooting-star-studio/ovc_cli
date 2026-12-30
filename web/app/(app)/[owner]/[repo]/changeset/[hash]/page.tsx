@@ -25,7 +25,7 @@ export default async function ChangesetPage({ params }: Props) {
           <div className="flex items-start gap-3 min-w-0">
             <Avatar name={c.author.name} />
             <div className="min-w-0">
-              <h2 className="text-base font-bold text-slate-100">{title}</h2>
+              <h2 className="text-lg font-bold text-white normal-case tracking-normal">{title}</h2>
               {body.join("\n").trim() && <pre className="mt-2 text-xs text-slate-300 whitespace-pre-wrap font-sans">{body.join("\n").trim()}</pre>}
             </div>
           </div>

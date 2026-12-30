@@ -11,7 +11,7 @@ export default async function HomePage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Repositories</h1>
+          <h1 className="text-3xl sm:text-4xl font-extrabold">Repositories</h1>
           <p className="text-xs text-slate-400 mt-1">Repositories you own or are a member of.</p>
         </div>
         <Link href="/new" className={btn.primary}>

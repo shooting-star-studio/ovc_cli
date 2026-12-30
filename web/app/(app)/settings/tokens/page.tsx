@@ -10,7 +10,7 @@ export default async function TokensPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight">Access tokens</h1>
+        <h1 className="text-3xl sm:text-4xl font-extrabold">Access tokens</h1>
         <p className="text-xs text-slate-400 mt-1">
           Tokens let the ovc CLI and daemon reach your repositories. Each one shows its secret once.
         </p>

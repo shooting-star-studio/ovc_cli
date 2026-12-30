@@ -25,7 +25,7 @@ export function InstallTabs({ initial, commands }: { initial: Platform; commands
             aria-selected={platform === p}
             onClick={() => setPlatform(p)}
             className={`px-3 py-1 text-xs font-semibold rounded-md transition ${
-              platform === p ? "bg-sky-600 text-white" : "text-slate-400 hover:text-slate-100"
+              platform === p ? "bg-white text-black" : "text-slate-400 hover:text-slate-100"
             }`}
           >
             {LABELS[p].tab}

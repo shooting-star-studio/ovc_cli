@@ -1,12 +1,64 @@
 @import "tailwindcss";
 
+/* SpaceX-style theme: black canvas, white type, hairline borders, no accent color.
+   The slate and sky scales are remapped so every existing utility picks up the theme. */
 @theme {
+  --font-sans: var(--font-inter), "Arial Narrow", Arial, Verdana, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-slate-100: #ffffff;
+  --color-slate-200: #f0f0fa;
+  --color-slate-300: #d4d4dc;
+  --color-slate-400: #a0a0a8;
+  --color-slate-500: #7a7a80;
+  --color-slate-600: #5a5a5f;
+  --color-slate-700: #3a3a3f;
+  --color-slate-800: #1c1c1f;
+  --color-slate-900: #0a0a0a;
+  --color-slate-950: #000000;
+
+  --color-sky-300: #ffffff;
+  --color-sky-400: #ffffff;
+  --color-sky-500: #f0f0fa;
+
+  --color-purple-300: #f0f0fa;
+  --color-indigo-300: #d4d4dc;
 }
 
+@layer base {
 html {
   color-scheme: dark;
 }
 body {
-  @apply bg-slate-950 text-slate-100 antialiased;
+  @apply bg-black text-white antialiased;
+  letter-spacing: 0.02em;
+}
+
+/* Display tier: uppercase, bold, wide tracking, tight leading. */
+h1 {
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  line-height: 1.05;
+}
+h2 {
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+
+/* Inline links inside prose get a persistent underline, as links on dark canvas do in the design. */
+p a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1px;
+}
+
+:focus-visible {
+  outline: 1px solid #ffffff;
+  outline-offset: 2px;
+}
+
+::selection {
+  background: #ffffff;
+  color: #000000;
+}
 }
