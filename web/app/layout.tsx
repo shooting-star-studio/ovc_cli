@@ -8,7 +8,7 @@ import "./globals.css";
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 
 export const metadata: Metadata = {
-  title: { default: "ovc", template: "%s · ovc" },
+  title: { default: "Omie Version Control", template: "%s · Omie" },
   description: "ovc repositories, changesets and access tokens",
 };
 
