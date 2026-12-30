@@ -1,11 +1,11 @@
 // Next.js 16 renamed middleware.ts to proxy.ts (same role). Requests without a session cookie
-// go to /login; /login and /signup stay public. Whether the cookie is still valid is checked
-// by the API: pages redirect to /login on a 401.
+// go to /login, except / which shows the landing page; /login and /signup stay public. Whether
+// the cookie is still valid is checked by the API: pages redirect to /login on a 401.
 
 import { NextResponse, type NextRequest } from "next/server";
 import { SESSION_COOKIE } from "./lib/config";
 
-const PUBLIC_PAGES = ["/login", "/signup", "/install"];
+const PUBLIC_PAGES = ["/login", "/signup", "/install", "/welcome"];
 const PUBLIC_API = ["/api/auth/login", "/api/auth/signup", "/api/auth/logout"];
 
 export function proxy(req: NextRequest) {
@@ -15,6 +15,8 @@ export function proxy(req: NextRequest) {
   if (PUBLIC_API.includes(pathname)) return NextResponse.next();
   if (PUBLIC_PAGES.includes(pathname)) return NextResponse.next();
   if (signedIn) return NextResponse.next();
+  // Signed-out visitors to the root see the landing page; the URL stays /.
+  if (pathname === "/") return NextResponse.rewrite(new URL("/welcome", req.url));
 
   if (pathname.startsWith("/api/")) return NextResponse.json({ error: "Not signed in" }, { status: 401 });
   // Proxy redirects must be absolute. Build the URL from the forwarded headers: TLS and the
