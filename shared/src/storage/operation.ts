@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { sha256 } from "../core/hash.ts";
-import type { Trees } from "../core/merkle.ts";
+import { addTree, type Trees } from "../core/merkle.ts";
 import type { Update } from "../core/update.ts";
 import { mergeBase, mergeTrees, parentsOf, type Conflict, type MergeIO } from "../core/merge.ts";
 import { computeFileChanges } from "./changes.ts";
@@ -21,19 +21,19 @@ import type { Repository } from "./repository.ts";
 import { downloadBlobs, hasAncestor } from "./sync.ts";
 
 /**
- * A merge or rebase stopped at a conflict, stored in .ovc/OPERATION.json. It's written before the
+ * A merge, revert or rebase stopped at a conflict, stored in .ovc/OPERATION.json. It's written before the
  * working copy changes, so `--abort` can always put back `origHead`. `applied` is the tree the
  * working copy holds; `applying` is set while it's being changed to that tree.
  */
 export type Operation = {
-  kind: "merge" | "rebase";
+  kind: "merge" | "revert" | "rebase";
   origHead: string;
   branch: string | null; // null when HEAD is detached
   applied: string;
   applying?: string;
   conflicts: Conflict[];
   remote: string | null; // where missing blobs download from
-  // merge
+  // merge (`theirs` is the second parent) and revert (`message` only)
   theirs?: string;
   message?: string;
   // rebase: commits still to replay, the one that conflicted, and the new commit chain's tip
@@ -205,16 +205,69 @@ export async function merge(
   return { status: "done", commit };
 }
 
-/** Records the merge commit for `op` and ends the merge. `ovc commit` calls it after conflicts. */
+/** Records the merge or revert commit for `op` and ends it. `ovc commit` calls it after conflicts. */
 export async function writeMergeCommit(repo: Repository, op: Operation, treeHash: string, message?: string): Promise<string> {
   const hash = await writeChangeset(repo, {
     treeHash,
-    parents: [op.origHead, op.theirs!],
+    parents: op.theirs ? [op.origHead, op.theirs] : [op.origHead],
     message: message?.trim() || op.message!,
   });
   await repo.moveHead(hash);
   await clearOperation(repo);
   return hash;
+}
+
+// ---------------------------------------------------------------- revert
+
+/**
+ * Makes a new commit on HEAD that undoes what `rev` changed; history stays as it is. It's a
+ * three-way merge with `rev` as the base and its parent as "theirs". A merge commit needs
+ * `mainline`, the parent (1 or 2) to go back to.
+ */
+export async function revert(repo: Repository, rev: string, opts: { mainline?: number } = {}): Promise<OpResult> {
+  await repo.assertNoOperation();
+  const head = await repo.headCommit();
+  if (!head) throw new Error("no commits yet");
+  const target = await repo.resolve(rev);
+  if (!(await hasAncestor(repo.ovc, head, target))) throw new Error(`${short(target)} is not in the current history`);
+  if ((await repo.statusDetailed()).staged.length) throw new Error("you have staged changes; commit them first");
+
+  const c = await readCommit(repo.ovc, target);
+  const parents = parentsOf(c);
+  if (parents.length > 1 && !opts.mainline) throw new Error(`${short(target)} is a merge commit; choose the side to keep with -m 1 or -m 2`);
+  if (opts.mainline && (parents.length < 2 || !parents[opts.mainline - 1])) {
+    throw new Error(parents.length < 2 ? `${short(target)} is not a merge commit; drop -m` : "-m must be 1 or 2");
+  }
+  const parent = parents[(opts.mainline ?? 1) - 1];
+  const remote = await defaultRemote(repo);
+  const ours = await treeOf(repo, head);
+  const branch = await repo.currentBranch();
+  const subject = c.message.split("\n")[0]!;
+  // reverting the first commit goes back to an empty tree
+  const empty: Trees = new Map();
+  const before = parent ? await treeOf(repo, parent) : addTree(empty, []);
+  await storeTrees(repo, empty);
+
+  const labels = { ours: branch ?? "HEAD", theirs: `before ${short(target)}` };
+  const r = await mergeTrees(c.treeHash, ours, before, await mergeIO(repo, remote), labels);
+  await storeTrees(repo, r.trees);
+  if (!r.conflicts.length && r.tree === ours) throw new Error(`nothing to revert: the changes of ${short(target)} are already gone`);
+
+  const op: Operation = {
+    kind: "revert",
+    origHead: head,
+    branch,
+    applied: ours,
+    conflicts: r.conflicts,
+    remote,
+    message: `Revert "${subject}"\n\nThis reverts commit ${target}.`,
+  };
+  await moveWorkingCopy(repo, op, r.tree, { conflicts: r.conflicts, oursTree: ours });
+  if (r.conflicts.length) {
+    await saveOperation(repo, op);
+    return { status: "conflict", conflicts: r.conflicts };
+  }
+  return { status: "done", commit: await writeMergeCommit(repo, op, r.tree) };
 }
 
 // ---------------------------------------------------------------- rebase
@@ -395,7 +448,7 @@ async function indexTree(repo: Repository): Promise<string> {
   return built.hash;
 }
 
-/** `ovc commit` during a merge: records the two-parent commit, even when the tree equals HEAD's. */
+/** `ovc commit` during a merge or revert: records the commit, even when the tree equals HEAD's. */
 export async function finishMerge(repo: Repository, op: Operation, message?: string): Promise<string> {
   await stageConflicts(repo, op);
   return writeMergeCommit(repo, op, await indexTree(repo), message);
@@ -477,7 +530,7 @@ export type DryRun =
  */
 export async function dryRun(
   repo: Repository,
-  kind: Operation["kind"],
+  kind: "merge" | "rebase",
   rev: string,
   opts: { squash?: boolean } = {},
 ): Promise<DryRun> {
@@ -527,7 +580,7 @@ export async function abort(repo: Repository, kind: Operation["kind"]): Promise<
   const op = await readOperation(repo);
   if (op?.kind !== kind) throw new Error(`no ${kind} in progress`);
   // a crash after the final ref move leaves only the state file behind
-  const finished = kind === "merge"
+  const finished = kind !== "rebase"
     ? (await repo.headCommit()) !== op.origHead && (await repo.currentBranch()) === op.branch
     : op.branch !== null && (await repo.readBranch(op.branch)) !== op.origHead;
   if (!finished) {
