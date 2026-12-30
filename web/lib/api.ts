@@ -143,6 +143,12 @@ export function lastChanges(log: Changeset[], dir: string, names: string[]): Map
   return out;
 }
 
+/** True when changeset `c` added, changed, renamed or deleted `path`, or anything under it. */
+export function touches(c: Changeset, path: string): boolean {
+  const hit = (p: string) => p === path || p.startsWith(`${path}/`);
+  return (c.fileChanges ?? []).some((f) => hit(f.path) || (f.oldPath !== undefined && hit(f.oldPath)));
+}
+
 /** Typed calls used by pages. Paths follow the contract in README.md. */
 export const api = {
   me: () => apiGet<MeReply>("/auth/me").then((r) => r.user),

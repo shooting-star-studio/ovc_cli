@@ -73,6 +73,11 @@ export default async function TreePage({ params }: Props) {
         </nav>
         {isBranch && (
           <span className="ml-auto text-xs text-slate-500">
+            {path && (
+              <Link href={[`${base}/history/${encodeURIComponent(rev)}`, ...segments.map(encodeURIComponent)].join("/")} className="mr-3 text-sky-400 hover:underline">
+                History
+              </Link>
+            )}
             latest <Link href={`${base}/changeset/${changeset}`}><Hash value={changeset} /></Link>
           </span>
         )}
