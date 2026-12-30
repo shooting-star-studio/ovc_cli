@@ -3,7 +3,6 @@
 import { useState } from "react";
 import { request } from "@/lib/client";
 import type { Repo } from "@/lib/types";
-import { btn, Card, ErrorText, input } from "./ui";
 
 export function NewRepoForm({ owner }: { owner: string }) {
   const [error, setError] = useState("");
@@ -24,25 +23,26 @@ export function NewRepoForm({ owner }: { owner: string }) {
   }
 
   return (
-    <Card>
-      <form onSubmit={submit} className="space-y-4">
-        <div className="flex items-end gap-2">
-          <div className="space-y-1">
-            <span className="text-xs font-semibold text-slate-300">Owner</span>
-            <div className="px-3 py-2 text-sm rounded-lg bg-slate-800 border border-slate-700 text-slate-300">{owner}</div>
-          </div>
-          <span className="pb-2 text-slate-500">/</span>
-          <label className="flex-1 space-y-1">
-            <span className="text-xs font-semibold text-slate-300">Repository name</span>
-            <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,99}" maxLength={100} autoFocus className={input} placeholder="my-project" />
+    <div className="card">
+      <div className="in">
+        <form onSubmit={submit} className="form">
+          <label>
+            Owner
+            <input value={owner} disabled />
           </label>
-        </div>
-        <p className="text-xs text-slate-500">Repositories are private: only members you add can see them.</p>
-        <ErrorText>{error}</ErrorText>
-        <button type="submit" disabled={busy} className={btn.primary}>
-          {busy ? "Creating…" : "Create repository"}
-        </button>
-      </form>
-    </Card>
+          <label>
+            Repository name
+            <input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,99}" maxLength={100} autoFocus placeholder="my-project" />
+          </label>
+          <small>Repositories are private: only members you add can see them.</small>
+          {error && <p className="err" role="alert">{error}</p>}
+          <div className="row">
+            <button type="submit" disabled={busy} className="pill fill">
+              {busy ? "Creating…" : "Create repository"}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 }

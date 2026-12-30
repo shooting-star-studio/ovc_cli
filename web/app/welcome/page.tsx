@@ -3,15 +3,16 @@ import Link from "next/link";
 import { Nunito, Recursive } from "next/font/google";
 import { HeroTerminal } from "@/components/landing/HeroTerminal";
 import { Pipeline } from "@/components/landing/Pipeline";
+import { ThemeSwitch } from "@/components/ThemeToggle";
 import { installUrl, publicApiUrl } from "@/lib/config";
 import "./landing.css";
 
-// Signed-out visitors to / are rewritten here by proxy.ts.
+// Visitors to / are rewritten here by proxy.ts.
 export const metadata: Metadata = {
   title: { absolute: "ovc · Omie Version Control" },
   description: "Commit, push and merge any file, straight from a folder on your computer.",
 };
-// The commands shown come from runtime env (OVC_INSTALL_URL, OVC_PUBLIC_API_URL).
+// The commands shown come from runtime env (OVC_INSTALL_URL).
 export const dynamic = "force-dynamic";
 
 const nunito = Nunito({ subsets: ["latin"], variable: "--font-nunito" });
@@ -60,9 +61,10 @@ export default function LandingPage() {
       <header className="top">
         <div className="wrap">
           <Link className="logo" href="/">
-            ovc
+            Omie Version Control
           </Link>
           <nav>
+            <ThemeSwitch />
             <Link className="link" href="/login">
               Log in
             </Link>
@@ -78,40 +80,40 @@ export default function LandingPage() {
           <svg className="scene" viewBox="0 0 1440 820" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
             <defs>
               <linearGradient id="lp-tr" x1="0" x2="1" y1="1" y2="0">
-                <stop offset="0" stopColor="#fff" stopOpacity="0" />
-                <stop offset=".6" stopColor="#fff" stopOpacity=".55" />
-                <stop offset="1" stopColor="#fff" />
+                <stop offset="0" stopColor="light-dark(#000000,#fff)" stopOpacity="0" />
+                <stop offset=".6" stopColor="light-dark(#000000,#fff)" stopOpacity=".55" />
+                <stop offset="1" stopColor="light-dark(#000000,#fff)" />
               </linearGradient>
               <radialGradient id="lp-gl">
-                <stop offset="0" stopColor="#fff" stopOpacity=".95" />
-                <stop offset=".35" stopColor="#e8eaff" stopOpacity=".35" />
-                <stop offset="1" stopColor="#fff" stopOpacity="0" />
+                <stop offset="0" stopColor="light-dark(#000000,#fff)" stopOpacity=".95" />
+                <stop offset=".35" stopColor="light-dark(#090a0e,#e8eaff)" stopOpacity=".35" />
+                <stop offset="1" stopColor="light-dark(#000000,#fff)" stopOpacity="0" />
               </radialGradient>
               <linearGradient id="lp-planet" x1="0" x2="0" y1="0" y2="1">
-                <stop offset="0" stopColor="#16171d" />
-                <stop offset="1" stopColor="#000" />
+                <stop offset="0" stopColor="light-dark(#e2e3e9,#16171d)" />
+                <stop offset="1" stopColor="light-dark(#ffffff,#000)" />
               </linearGradient>
             </defs>
-            <g fill="#fff">{stars()}</g>
-            <path d="M-60 820 C 520 760 980 520 1500 60" fill="none" stroke="#1f2026" />
-            <path d="M600 820 C 900 740 1140 600 1500 420" fill="none" stroke="#2c2d34" strokeDasharray="2 7" />
+            <g fill="light-dark(#000000,#fff)">{stars()}</g>
+            <path d="M-60 820 C 520 760 980 520 1500 60" fill="none" stroke="light-dark(#d9dae0,#1f2026)" />
+            <path d="M600 820 C 900 740 1140 600 1500 420" fill="none" stroke="light-dark(#cbccd3,#2c2d34)" strokeDasharray="2 7" />
             <path className="trail" d="M260 720 C 620 660 900 470 1160 170" fill="none" stroke="url(#lp-tr)" strokeWidth="2.2" />
-            <g fill="#000" stroke="#fff" strokeWidth="1.5">
+            <g fill="light-dark(#ffffff,#000)" stroke="light-dark(#000000,#fff)" strokeWidth="1.5">
               <circle className="node-in" cx="560" cy="650" r="6.5" style={{ animationDelay: "1s" }} />
               <circle className="node-in" cx="808" cy="520" r="6.5" style={{ animationDelay: "1.5s" }} />
               <circle className="node-in" cx="1000" cy="372" r="6.5" style={{ animationDelay: "2s" }} />
             </g>
-            <g fontFamily="var(--font-recursive), monospace" fontSize="12" fill="#6e6e75">
+            <g fontFamily="var(--font-recursive), monospace" fontSize="12" fill="light-dark(#91918a,#6e6e75)">
               <text className="node-in" x="578" y="676" style={{ animationDelay: "1.1s" }}>a7c75bc6 · init</text>
               <text className="node-in" x="826" y="546" style={{ animationDelay: "1.6s" }}>617afe6a · push</text>
               <text className="node-in" x="1018" y="398" style={{ animationDelay: "2.1s" }}>3b0aa405 · main</text>
             </g>
             <g className="ship">
               <circle r="60" fill="url(#lp-gl)" />
-              <circle r="5" fill="#fff" />
+              <circle r="5" fill="light-dark(#000000,#fff)" />
             </g>
-            <path d="M-100 900 Q 720 690 1540 900 Z" fill="url(#lp-planet)" stroke="#2a2b33" />
-            <path d="M-100 900 Q 720 696 1540 900" fill="none" stroke="#fff" strokeOpacity=".18" />
+            <path d="M-100 900 Q 720 690 1540 900 Z" fill="url(#lp-planet)" stroke="light-dark(#cccdd5,#2a2b33)" />
+            <path d="M-100 900 Q 720 696 1540 900" fill="none" stroke="light-dark(#000000,#fff)" strokeOpacity=".18" />
           </svg>
           <div className="wrap">
             <span className="eyebrow">
@@ -136,26 +138,7 @@ export default function LandingPage() {
             </div>
             <HeroTerminal remote={`${api}/admin/ovc`} />
           </div>
-          <span className="scroll-hint">Scroll</span>
         </section>
-
-        <section className="metrics">
-          <div className="wrap">
-            <div>
-              <b>1 command</b>
-              <span>commit and push in one line</span>
-            </div>
-            <div>
-              <b>Any file</b>
-              <span>code, design files, docs, assets</span>
-            </div>
-            <div>
-              <b>Full history</b>
-              <span>every changeset kept, nothing squashed</span>
-            </div>
-          </div>
-        </section>
-
         <section className="pipe" id="how-it-works">
           <div className="wrap">
             <span className="kicker">How it works</span>
@@ -209,9 +192,9 @@ export default function LandingPage() {
         <div className="wrap">
           <div className="cols">
             <div>
-              <span className="logo">ovc</span>
+              <span className="logo">Omie Version Control</span>
               <p className="mute" style={{ fontSize: 14, maxWidth: "30ch", margin: "12px 0 0" }}>
-                Omie Version Control. Commit, push and merge any file.
+                Commit, push and merge any file.
               </p>
             </div>
             <div>

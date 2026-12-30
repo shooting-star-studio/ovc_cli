@@ -1,5 +1,5 @@
 // Runtime configuration. Read on the server only: these are never sent to the browser
-// except OVC_PUBLIC_API_URL, which pages render into the clone hints.
+// except OVC_INSTALL_URL, which pages render into the install and clone hints.
 
 export const SESSION_COOKIE = "ovc_session";
 export const SESSION_MAX_AGE = 14 * 24 * 60 * 60; // 14 days, in seconds
@@ -9,8 +9,8 @@ export const isMock = () => process.env.OVC_API_MOCK === "1";
 export const apiInternalUrl = () =>
   (process.env.OVC_API_INTERNAL_URL || "http://localhost:3000").replace(/\/+$/, "");
 
-export const publicApiUrl = () =>
-  (process.env.OVC_PUBLIC_API_URL || "https://ovc-api.shootingstarslab.tech").replace(/\/+$/, "");
+/** The server address shown in `ovc login …` / `ovc clone …` hints: the same domain as the web. */
+export const publicApiUrl = () => installUrl();
 
 /** Site the CLI installers are served from (/install.sh, /install.ps1); shown on /install. */
 export const installUrl = () =>

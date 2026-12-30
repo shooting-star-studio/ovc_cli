@@ -52,17 +52,17 @@ const STEPS: Step[] = [
         <div className="bd">
           <div className="flist">
             <div>
-              <span className="st" style={{ color: "#86efac" }}>A</span>
+              <span className="st" style={{ color: "light-dark(#2ba156,#86efac)" }}>A</span>
               <span className="n">pages/pricing.tsx</span>
               <span className="chip g">+42</span>
             </div>
             <div>
-              <span className="st" style={{ color: "#fcd34d" }}>M</span>
+              <span className="st" style={{ color: "light-dark(#b08d1c,#fcd34d)" }}>M</span>
               <span className="n">styles/site.css</span>
               <span className="chip y">+6 −1</span>
             </div>
             <div>
-              <span className="st" style={{ color: "#fca5a5" }}>D</span>
+              <span className="st" style={{ color: "light-dark(#7f1a1a,#fca5a5)" }}>D</span>
               <span className="n">pages/old-plans.tsx</span>
               <span className="chip r">−2</span>
             </div>
@@ -134,17 +134,17 @@ const STEPS: Step[] = [
           {lights}feature/pricing → main<span className="end chip g">No conflicts</span>
         </div>
         <svg className="graph" viewBox="0 0 520 190" aria-label="Branch feature/pricing merging into main">
-          <path className="gl" d="M30 140 H490" stroke="#fff" />
-          <path className="gl" d="M120 140 C 160 140 160 60 200 60 H360" stroke="#a5b4fc" />
-          <path className="gl mg" d="M360 60 C 400 60 400 140 440 140" stroke="#a5b4fc" />
+          <path className="gl" d="M30 140 H490" stroke="light-dark(#000000,#fff)" />
+          <path className="gl" d="M120 140 C 160 140 160 60 200 60 H360" stroke="light-dark(#1a2c7f,#a5b4fc)" />
+          <path className="gl mg" d="M360 60 C 400 60 400 140 440 140" stroke="light-dark(#1a2c7f,#a5b4fc)" />
           <g strokeWidth="2.5">
             {[60, 120, 260].map((x) => (
-              <circle key={x} cx={x} cy="140" r="8" fill="#000" stroke="#fff" />
+              <circle key={x} cx={x} cy="140" r="8" fill="light-dark(#ffffff,#000)" stroke="light-dark(#000000,#fff)" />
             ))}
             {[220, 290, 360].map((x) => (
-              <circle key={x} cx={x} cy="60" r="8" fill="#000" stroke="#a5b4fc" />
+              <circle key={x} cx={x} cy="60" r="8" fill="light-dark(#ffffff,#000)" stroke="light-dark(#1a2c7f,#a5b4fc)" />
             ))}
-            <circle cx="440" cy="140" r="11" fill="#fff" stroke="#fff" />
+            <circle cx="440" cy="140" r="11" fill="light-dark(#000000,#fff)" stroke="light-dark(#000000,#fff)" />
           </g>
           <text x="30" y="172">main</text>
           <text x="200" y="36">feature/pricing</text>
@@ -305,16 +305,16 @@ export function Pipeline() {
       <svg className="snake" aria-hidden="true">
         <defs>
           <radialGradient id="lp-pk">
-            <stop offset="0" stopColor="#fff" stopOpacity=".9" />
-            <stop offset=".4" stopColor="#c7d2fe" stopOpacity=".35" />
-            <stop offset="1" stopColor="#fff" stopOpacity="0" />
+            <stop offset="0" stopColor="light-dark(#000000,#fff)" stopOpacity=".9" />
+            <stop offset=".4" stopColor="light-dark(#192d80,#c7d2fe)" stopOpacity=".35" />
+            <stop offset="1" stopColor="light-dark(#000000,#fff)" stopOpacity="0" />
           </radialGradient>
         </defs>
         <path className="trk" ref={trkRef} />
         <path className="prog" ref={progRef} />
         <g className="head" ref={headRef}>
           <circle r="28" fill="url(#lp-pk)" />
-          <circle r="4" fill="#fff" />
+          <circle r="4" fill="light-dark(#000000,#fff)" />
         </g>
       </svg>
       {STEPS.map((s, i) => (

@@ -14,9 +14,9 @@ export function BranchPicker({ branches, current, base, mode }: { branches: stri
       value={current}
       onChange={(e) => {
         const b = e.target.value;
-        router.push(mode === "history" ? `${base}?branch=${encodeURIComponent(b)}` : `${base}/tree/${encodeURIComponent(b)}`);
+        router.push(mode === "history" ? `${base}/history?branch=${encodeURIComponent(b)}` : `${base}/tree/${encodeURIComponent(b)}`);
       }}
-      className="px-2.5 py-1.5 text-xs font-mono rounded-lg bg-slate-950 border border-slate-700 text-slate-200 focus:outline-none focus:border-sky-500"
+      className="br"
     >
       {!branches.includes(current) && <option value={current}>{current}</option>}
       {branches.map((b) => (

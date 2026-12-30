@@ -103,7 +103,6 @@ export function AuthForm({ mode, next, api }: { mode: "login" | "signup"; next: 
     <main className="auth">
       <div className="aform">
         <form onSubmit={submit} noValidate={signup}>
-          <span className="num">ovc / {signup ? "sign up" : "log in"}</span>
           <h1>
             {signup ? "Create your" : "Welcome"} <span className="grad">{signup ? "account." : "back."}</span>
           </h1>

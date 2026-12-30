@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Avatar, Card, Empty, Hash, When } from "@/components/ui";
+import { Note } from "@/components/app/bits";
+import { ChangesetList } from "@/components/app/ChangesetList";
 import { api, touches } from "@/lib/api";
 
 type Props = { params: Promise<{ owner: string; repo: string; rev: string; path: string[] }> };
@@ -31,36 +32,19 @@ export default async function FileHistoryPage({ params }: Props) {
   const fileHref = [`${base}/tree/${encodeURIComponent(rev)}`, ...p.path].join("/");
 
   return (
-    <div className="space-y-4">
-      <h2 className="text-sm text-slate-400">
+    <>
+      <p className="mute sm">
         History of{" "}
-        <Link href={fileHref} className="font-mono text-sky-400 hover:underline">
-          {path}
+        <Link href={fileHref}>
+          <code>{path}</code>
         </Link>{" "}
-        on <span className="font-mono text-slate-200">{rev}</span>
-      </h2>
+        on <code>{rev}</code>
+      </p>
       {hits.length === 0 ? (
-        <Empty>No changeset in the last {HISTORY} on {rev} touched this path (changesets older than v2 record no file list).</Empty>
+        <Note>No changeset in the last {HISTORY} on {rev} touched this path (changesets older than v2 record no file list).</Note>
       ) : (
-        <Card className="p-0">
-          <ol className="divide-y divide-slate-800">
-            {hits.map((c) => (
-              <li key={c.hash}>
-                <Link href={`${base}/changeset/${c.hash}`} className="flex items-start gap-3 px-5 py-4 hover:bg-slate-800/40 transition">
-                  <Avatar name={c.author.name} />
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold text-slate-100 truncate">{c.message.split("\n")[0]}</p>
-                    <p className="text-xs text-slate-400 mt-1">
-                      <span className="text-slate-300">{c.author.name}</span> committed <When iso={c.commitDate} />
-                    </p>
-                  </div>
-                  <Hash value={c.hash} />
-                </Link>
-              </li>
-            ))}
-          </ol>
-        </Card>
+        <ChangesetList base={base} changesets={hits} />
       )}
-    </div>
+    </>
   );
 }
