@@ -5,7 +5,7 @@ import { join } from "path";
 import type Fuse from "@cocalc/fuse-native";
 import { OVC_DIR, SOCK_PATH, PID_PATH, CACHE_DIR, overlappingMount, overlayDir, repoDir } from "@ovc/shared/core/ipc.ts";
 import { localBlobs } from "@ovc/shared/storage/objects.ts";
-import { fetchBlobs, fetchHistory, fetchObject, push, whoami } from "@ovc/shared/storage/sync.ts";
+import { fetchBlobs, fetchHistory, fetchObject, push, whoami, type Progress } from "@ovc/shared/storage/sync.ts";
 import type { Request, Response } from "@ovc/shared/core/ipc.ts";
 import type { TreeEntry } from "@ovc/shared/core/remote-client.ts";
 import { BlobStore } from "./core/store.ts";
@@ -164,7 +164,7 @@ async function handleUnmount(mountpoint: string, forget = true): Promise<Respons
 /** Settles once the mounts of the previous run are back. */
 let remounted: Promise<void> = Promise.resolve();
 
-async function handle(req: Request): Promise<Response> {
+async function handle(req: Request, progress: (p: Progress) => void = () => {}): Promise<Response> {
   // until then a mountpoint is still the empty folder underneath, and `status` would leave its mount out
   await remounted;
   switch (req.cmd) {
@@ -195,12 +195,18 @@ async function handle(req: Request): Promise<Response> {
     case "status":
       return { ok: true, mounts: [...mounts.values()].map(({ remote, mountpoint }) => ({ remote, mountpoint })) };
     // the CLI's server traffic: errors come back as { ok: false, error } with the same message
-    case "push":
-      return { ok: true, result: await push(req.ovc, req.remote, req.branch, { commit: req.commit, token: req.token }) };
-    case "fetch":
-      return { ok: true, result: await fetchHistory(req.ovc, req.remote, req.branch, { token: req.token }) };
-    case "blobs":
-      return { ok: true, result: await fetchBlobs(req.ovc, req.remote, req.hashes, { token: req.token }) };
+    case "push": {
+      const opts = { commit: req.commit, token: req.token, onProgress: req.progress ? progress : undefined };
+      return { ok: true, result: await push(req.ovc, req.remote, req.branch, opts) };
+    }
+    case "fetch": {
+      const opts = { token: req.token, onProgress: req.progress ? progress : undefined };
+      return { ok: true, result: await fetchHistory(req.ovc, req.remote, req.branch, opts) };
+    }
+    case "blobs": {
+      const opts = { token: req.token, onProgress: req.progress ? progress : undefined };
+      return { ok: true, result: await fetchBlobs(req.ovc, req.remote, req.hashes, opts) };
+    }
     case "whoami":
       return { ok: true, result: await whoami(req.origin, req.token) };
     case "shutdown":
@@ -262,7 +268,10 @@ const server = createServer((socket) => {
     const line = buf.slice(0, nl);
     let res: Response;
     try {
-      res = await handle(JSON.parse(line));
+      // progress lines go out as work finishes; a CLI that disconnected just stops getting them
+      res = await handle(JSON.parse(line), (p) => {
+        if (!socket.destroyed) socket.write(JSON.stringify({ progress: p }) + "\n");
+      });
     } catch (e) {
       res = { ok: false, error: describeError(e) };
     }

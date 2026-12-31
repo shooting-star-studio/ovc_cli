@@ -32,6 +32,14 @@ import type {
 
 // ------------------------------------------------------------------ state
 
+/** A secret or variable; the mock keeps secrets too, and never sends their values. */
+interface Entry {
+  /** the name as typed; the map key is upper-cased */
+  label: string;
+  value: string;
+  createdAt: string;
+  updatedAt: string;
+}
 interface MockUser extends User {
   password: string;
 }
@@ -46,6 +54,8 @@ interface MockRepo {
   defaultBranch: string;
   createdAt: string;
   members: Map<string, { role: Role; addedAt: string }>;
+  secrets: Map<string, Entry>;
+  variables: Map<string, Entry>;
   refs: Map<string, string>;
   commits: Map<string, WireCommit>;
   /** treeHash → flat map of file path → entry. */
@@ -207,6 +217,8 @@ function newRepo(s: State, owner: string, name: string, at: string, creator = ow
     defaultBranch: "main",
     createdAt: at,
     members: new Map([[creator, { role: "owner", addedAt: at }]]),
+    secrets: new Map(),
+    variables: new Map(),
     refs: new Map(),
     commits: new Map(),
     snapshots: new Map(),
@@ -586,6 +598,35 @@ async function route(req: Request): Promise<Response> {
       if (!m) throw new HttpError(404, `${parts[4]} is not a member`);
       if (m.role === "owner") assertAnotherOwner(repo, username);
       repo.members.delete(username);
+      return json({ ok: true });
+    }
+
+    case "GET /repos/:/:/secrets":
+    case "GET /repos/:/:/variables": {
+      const { repo } = authorize(requireUser(req), parts[1], parts[2], "owner");
+      const kind = parts[3] as "secrets" | "variables";
+      const list = [...repo[kind]]
+        .sort(([a], [b]) => a.localeCompare(b))
+        .map(([, { label: name, value, ...dates }]) => (kind === "secrets" ? { name, ...dates } : { name, value, ...dates }));
+      return json({ [kind]: list });
+    }
+    case "PUT /repos/:/:/secrets/:":
+    case "PUT /repos/:/:/variables/:": {
+      const { repo } = authorize(requireUser(req), parts[1], parts[2], "owner");
+      const kind = parts[3] as "secrets" | "variables";
+      const { value } = await body(req);
+      const name = parts[4].toUpperCase();
+      if (!/^[A-Z_][A-Z0-9_]{0,99}$/.test(name) || name.startsWith("GITHUB_")) {
+        throw new HttpError(400, "name: up to 100 letters, digits or '_', not starting with a digit or GITHUB_");
+      }
+      if (typeof value !== "string" || !value) throw new HttpError(400, "value: required");
+      repo[kind].set(name, { label: parts[4], value, createdAt: repo[kind].get(name)?.createdAt ?? now(), updatedAt: now() });
+      return json(kind === "secrets" ? { name: parts[4] } : { name: parts[4], value });
+    }
+    case "DELETE /repos/:/:/secrets/:":
+    case "DELETE /repos/:/:/variables/:": {
+      const { repo } = authorize(requireUser(req), parts[1], parts[2], "owner");
+      if (!repo[parts[3] as "secrets" | "variables"].delete(parts[4].toUpperCase())) throw new HttpError(404, `no such entry: ${parts[4]}`);
       return json({ ok: true });
     }
 

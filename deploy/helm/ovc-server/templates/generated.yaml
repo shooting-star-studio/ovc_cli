@@ -40,3 +40,6 @@ data:
   # Shared by ovc-api and web: ovc-api accepts `Authorization: Session …` only
   # with header X-OVC-Proxy-Secret equal to this, i.e. only via the web proxy.
   OVC_PROXY_SECRET: {{ include "ovc.secretValue" (list $api "OVC_PROXY_SECRET" 48) | b64enc | quote }}
+  # Encrypts repository secrets in MongoDB; only ovc-api reads it (through envFrom). The database
+  # dumps don't contain it: keep a copy, or secrets can't be decrypted after losing this Secret.
+  OVC_SECRETS_KEY: {{ include "ovc.secretValue" (list $api "OVC_SECRETS_KEY" 48) | b64enc | quote }}

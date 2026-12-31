@@ -19,6 +19,7 @@ import {
   type TokenScope,
   type UserDoc,
 } from "./model.ts";
+import { seal } from "./seal.ts";
 
 export class HttpError extends Error {
   constructor(
@@ -45,12 +46,32 @@ const TOKEN_PREFIX = "ovc_pat_";
 /** Usernames double as the first URL segment, so routes and web pages are reserved. */
 const RESERVED = new Set([
   "api", "auth", "tokens", "repos", "healthz", "settings", "login", "logout", "signup", "new", "dashboard", "repositories", "welcome", "install",
-  "orgs", "organizations",
+  "orgs", "organizations", "ovc-ai",
   "admin", "static", "_next", "favicon.ico", "robots.txt",
 ]);
 const USERNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 export const REPO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** Secret and variable names, as GitHub Actions takes them. */
+const CONFIG_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
+const MAX_VALUE_BYTES = 48 * 1024;
+const MAX_SECRETS = 100;
+const MAX_VARIABLES = 500;
+
+/** Names are case-insensitive: the key is upper-cased, the typed spelling is kept as the label. */
+function configName(name: string): string {
+  if (!CONFIG_NAME_RE.test(name) || /^GITHUB_/i.test(name)) {
+    throw new HttpError(400, "name: up to 100 letters, digits or '_', not starting with a digit or GITHUB_");
+  }
+  return name.toUpperCase();
+}
+
+function configValue(value: unknown): string {
+  if (typeof value !== "string" || !value) throw new HttpError(400, "value: required");
+  if (Buffer.byteLength(value) > MAX_VALUE_BYTES) throw new HttpError(400, "value: at most 48 KB");
+  return value;
+}
 
 export type Principal = {
   user: UserDoc;
@@ -92,6 +113,8 @@ export type AuthOptions = {
    * so a stolen cookie value is useless against the api host directly; only the web can use it.
    */
   proxySecret?: string;
+  /** Encrypts repository secrets; without it they can't be set. Losing it loses every secret. */
+  secretsKey?: string;
 };
 
 export class Auth {
@@ -388,6 +411,12 @@ export class Auth {
     await this.c.repos.deleteOne({ _id: repo._id });
     await Promise.all([
       this.c.members.deleteMany({ "_id.repo": repo._id }),
+      this.c.secrets.deleteMany({ "_id.repo": repo._id }),
+      this.c.variables.deleteMany({ "_id.repo": repo._id }),
+      this.c.pulls.deleteMany({ repo: repo._id }),
+      this.c.comments.deleteMany({ repo: repo._id }),
+      this.c.counters.deleteMany({ _id: repo._id }),
+      this.c.reviews.deleteMany({ repo: repo._id }),
       this.c.tokens.updateMany({ "scopes.repo": id }, { $pull: { scopes: { repo: id } } }),
     ]);
     return id;
@@ -460,6 +489,66 @@ export class Auth {
     if (await this.c.orgs.findOne({ name: repo.owner })) return;
     const others = await this.c.members.countDocuments({ "_id.repo": repo._id, role: "owner", "_id.user": { $ne: exceptUser } });
     if (others === 0) throw new HttpError(400, "a repository needs at least one owner");
+  }
+
+  // ------------------------------------------------------------ secrets and variables
+
+  /** Like members: repository owners only, from a web session. */
+  private async configRepo(p: Principal | null, owner: string, name: string) {
+    const { repo } = await this.authorize(p, owner, name, "owner");
+    this.requireSession(p);
+    return repo;
+  }
+
+  /** Names and dates only: a secret's value can be replaced or deleted, never read back. */
+  async listSecrets(p: Principal | null, owner: string, name: string) {
+    const repo = await this.configRepo(p, owner, name);
+    const docs = await this.c.secrets.find({ "_id.repo": repo._id }, { projection: { sealed: 0 } }).sort({ "_id.name": 1 }).toArray();
+    return docs.map((d) => ({ name: d.label ?? d._id.name, createdAt: d.createdAt, updatedAt: d.updatedAt }));
+  }
+
+  async setSecret(p: Principal | null, owner: string, name: string, secret: string, input: { value?: unknown }) {
+    const repo = await this.configRepo(p, owner, name);
+    const key = this.opts.secretsKey;
+    if (!key) throw new HttpError(503, "secrets are not configured on this server (OVC_SECRETS_KEY)");
+    const _id = { repo: repo._id, name: configName(secret) };
+    const sealed = seal(configValue(input.value), key, `${repo._id.toHexString()}/${_id.name}`);
+    if (!(await this.c.secrets.countDocuments({ _id })) && (await this.c.secrets.countDocuments({ "_id.repo": repo._id })) >= MAX_SECRETS) {
+      throw new HttpError(400, `a repository takes at most ${MAX_SECRETS} secrets`);
+    }
+    const now = new Date();
+    await this.c.secrets.updateOne({ _id }, { $set: { label: secret, sealed, updatedAt: now }, $setOnInsert: { createdAt: now } }, { upsert: true });
+    return { name: secret };
+  }
+
+  async deleteSecret(p: Principal | null, owner: string, name: string, secret: string) {
+    const repo = await this.configRepo(p, owner, name);
+    const res = await this.c.secrets.deleteOne({ _id: { repo: repo._id, name: secret.toUpperCase() } });
+    if (res.deletedCount !== 1) throw new HttpError(404, `no such secret: ${secret}`);
+  }
+
+  async listVariables(p: Principal | null, owner: string, name: string) {
+    const repo = await this.configRepo(p, owner, name);
+    const docs = await this.c.variables.find({ "_id.repo": repo._id }).sort({ "_id.name": 1 }).toArray();
+    return docs.map((d) => ({ name: d.label ?? d._id.name, value: d.value, createdAt: d.createdAt, updatedAt: d.updatedAt }));
+  }
+
+  async setVariable(p: Principal | null, owner: string, name: string, variable: string, input: { value?: unknown }) {
+    const repo = await this.configRepo(p, owner, name);
+    const _id = { repo: repo._id, name: configName(variable) };
+    const value = configValue(input.value);
+    if (!(await this.c.variables.countDocuments({ _id })) && (await this.c.variables.countDocuments({ "_id.repo": repo._id })) >= MAX_VARIABLES) {
+      throw new HttpError(400, `a repository takes at most ${MAX_VARIABLES} variables`);
+    }
+    const now = new Date();
+    await this.c.variables.updateOne({ _id }, { $set: { label: variable, value, updatedAt: now }, $setOnInsert: { createdAt: now } }, { upsert: true });
+    return { name: variable, value };
+  }
+
+  async deleteVariable(p: Principal | null, owner: string, name: string, variable: string) {
+    const repo = await this.configRepo(p, owner, name);
+    const res = await this.c.variables.deleteOne({ _id: { repo: repo._id, name: variable.toUpperCase() } });
+    if (res.deletedCount !== 1) throw new HttpError(404, `no such variable: ${variable}`);
   }
 
   // ------------------------------------------------------------ organizations

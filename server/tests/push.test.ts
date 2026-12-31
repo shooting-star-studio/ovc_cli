@@ -133,3 +133,41 @@ test("push resends an upload batch the proxy dropped", async () => {
     await rm(clientDir, { recursive: true, force: true });
   }
 });
+
+test("push reports upload progress per object while a batch is still going out", async () => {
+  const serverDir = await mkdtemp(join(tmpdir(), "ovc-server-"));
+  const clientDir = await mkdtemp(join(tmpdir(), "ovc-client-"));
+  await Repository.init(serverDir);
+  const server = createServer(serverDir, 0);
+  try {
+    const repo = await Repository.init(clientDir);
+    // random contents don't compress, so one 300KB file streams as several pieces
+    await Bun.write(join(clientDir, "big.bin"), crypto.getRandomValues(new Uint8Array(300_000)));
+    for (let i = 0; i < 5; i++) await Bun.write(join(clientDir, `f${i}.txt`), `file ${i}`);
+    await repo.add(["."]);
+    await repo.commit("files");
+
+    const ups: { done: number; total?: number; bytes?: number; totalBytes?: number }[] = [];
+    const res = await push(repo, `http://localhost:${server.port}`, "main", {
+      onProgress: (p) => p.phase === "upload" && ups.push(p),
+    });
+    expect(res.pushed).toBe(true);
+    expect(res.batches).toBe(1); // everything fits one batch, yet progress moves inside it
+
+    const last = ups.at(-1)!;
+    expect(last.done).toBe(last.total!);
+    expect(last.bytes).toBe(last.totalBytes!);
+    // objects counted one at a time, bytes rising inside the big file, never going backwards
+    const doneSteps = new Set(ups.map((p) => p.done));
+    expect(doneSteps.size).toBe(last.total! + 1);
+    expect(ups.some((p) => p.done < last.total! && p.bytes! > 0 && p.bytes! < last.totalBytes!)).toBe(true);
+    for (let i = 1; i < ups.length; i++) {
+      expect(ups[i]!.done).toBeGreaterThanOrEqual(ups[i - 1]!.done);
+      expect(ups[i]!.bytes!).toBeGreaterThanOrEqual(ups[i - 1]!.bytes!);
+    }
+  } finally {
+    server.stop();
+    await rm(serverDir, { recursive: true, force: true });
+    await rm(clientDir, { recursive: true, force: true });
+  }
+});

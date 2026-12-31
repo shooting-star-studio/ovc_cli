@@ -11,6 +11,7 @@ import { MongoClient, ObjectId } from "mongodb";
 import { sha256 } from "@ovc/shared/core/hash.ts";
 import { Repository } from "@ovc/shared/storage/repository.ts";
 import { push } from "@ovc/shared/storage/sync.ts";
+import { open } from "../src/auth/seal.ts";
 import { Auth } from "../src/auth/service.ts";
 import { createServer } from "../src/index.ts";
 import { cloudProvider } from "../src/store/cloud.ts";
@@ -19,6 +20,7 @@ const MONGO = process.env.OVC_TEST_MONGO_URL;
 const run = Date.now().toString(36);
 const dbName = `ovc_authtest_${run}`;
 const PROXY_SECRET = "proxy-secret-for-tests";
+const SECRETS_KEY = "secrets-key-for-tests";
 const s3cfg = {
   endpoint: process.env.OVC_TEST_S3_ENDPOINT ?? "http://127.0.0.1:9100",
   bucket: process.env.OVC_TEST_S3_BUCKET ?? "ovc-objects-test",
@@ -79,7 +81,7 @@ describe.skipIf(!MONGO)("auth", () => {
       s3: s3cfg,
       prefix: s3prefix,
     });
-    auth = await Auth.create(provider.db, { signup: "open", proxySecret: PROXY_SECRET });
+    auth = await Auth.create(provider.db, { signup: "open", proxySecret: PROXY_SECRET, secretsKey: SECRETS_KEY });
     server = createServer(tmpdir(), 0, false, provider, auth);
     base = `http://localhost:${server.port}`;
   }, 30_000);
@@ -253,6 +255,43 @@ describe.skipIf(!MONGO)("auth", () => {
     } finally {
       delete process.env.OVC_TOKEN;
     }
+  });
+
+  test("secrets and variables: owners only, secret values encrypted and never returned", async () => {
+    expect((await api("POST", "/repos", { sid: alice.sid, body: { name: "vault" } })).status).toBe(201);
+    expect((await api("POST", "/repos/alice/vault/members", { sid: alice.sid, body: { username: "bob", role: "write" } })).status).toBe(200);
+    const at = "/repos/alice/vault";
+    const put = (path: string, value: unknown, sid = alice.sid) => api("PUT", `${at}/${path}`, { sid, body: { value } });
+
+    expect((await put("secrets/api_key", "s3cr3t")).json).toEqual({ name: "api_key" });
+    expect((await put("secrets/API_KEY", "s3cr3t-2")).status).toBe(200); // same name ignoring case, replaced
+    const listed = (await api("GET", `${at}/secrets`, { sid: alice.sid })).json.secrets;
+    expect(listed.map((s: any) => Object.keys(s).sort())).toEqual([["createdAt", "name", "updatedAt"]]);
+
+    const doc = (await auth.c.secrets.findOne({ "_id.name": "API_KEY" }))!;
+    expect(doc.sealed).not.toContain("s3cr3t");
+    const context = `${doc._id.repo.toHexString()}/API_KEY`;
+    expect(open(doc.sealed, SECRETS_KEY, context)).toBe("s3cr3t-2");
+    expect(() => open(doc.sealed, SECRETS_KEY, `${context}X`)).toThrow();
+
+    expect((await put("variables/region", "ap-1")).json).toEqual({ name: "region", value: "ap-1" });
+    expect(listed[0].name).toBe("API_KEY"); // the latest spelling
+    expect((await api("GET", `${at}/variables`, { sid: alice.sid })).json.variables[0].value).toBe("ap-1");
+
+    for (const bad of ["1ST", "has-dash", "github_token"]) expect((await put(`secrets/${bad}`, "x")).status).toBe(400);
+    expect((await put("variables/EMPTY", "")).status).toBe(400);
+    expect((await put("variables/BIG", "x".repeat(48 * 1024 + 1))).status).toBe(400);
+
+    // a writer can neither see nor change them, and neither can an owner's access token
+    expect((await api("GET", `${at}/secrets`, { sid: bob.sid })).status).toBe(403);
+    expect((await put("variables/REGION", "evil", bob.sid)).status).toBe(403);
+    const t = await api("POST", "/tokens", { sid: alice.sid, body: { name: "cfg", scopes: [{ repo: "*", perm: "write" }] } });
+    expect((await api("GET", `${at}/variables`, { token: t.json.token })).status).toBe(403);
+
+    expect((await api("DELETE", `${at}/variables/region`, { sid: alice.sid })).status).toBe(200);
+    expect((await api("DELETE", `${at}/variables/region`, { sid: alice.sid })).status).toBe(404);
+    expect((await api("DELETE", at, { sid: alice.sid })).status).toBe(200);
+    expect(await auth.c.secrets.countDocuments({ "_id.repo": doc._id.repo })).toBe(0);
   });
 
   test("deleting a repository: owners only, from a session; data purged and the name reusable", async () => {

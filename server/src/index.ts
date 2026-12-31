@@ -1,4 +1,4 @@
-import { computeLineDiff, diffTrees, findBlobHash, traceDiffTrees } from "@ovc/shared/core/diff.ts";
+import { diffTrees, traceDiffTrees } from "@ovc/shared/core/diff.ts";
 import { isHash } from "@ovc/shared/core/hash.ts";
 import { flattenTree, type Entry, type TreeLoader } from "@ovc/shared/core/merkle.ts";
 import { inflateRawSync } from "node:zlib";
@@ -6,7 +6,11 @@ import { parentsOf, type Commit } from "@ovc/shared/storage/objects.ts";
 import { Repository } from "@ovc/shared/storage/repository.ts";
 import { childPath } from "@ovc/shared/core/util.ts";
 import { cloudConfigFromEnv, cloudProvider } from "./store/cloud.ts";
+import { fileDiffs } from "./store/diff.ts";
 import { fsProvider } from "./store/fs.ts";
+import { AiReviewer } from "./ai/job.ts";
+import { readAiConfig } from "./ai/providers.ts";
+import { pullRoutes } from "./pulls.ts";
 import {
   firstParentLog,
   hasAncestor,
@@ -21,6 +25,9 @@ import {
 import type { RepoStore, StoreProvider } from "./store/types.ts";
 import { authRoutes, errorResponse } from "./auth/routes.ts";
 import { Auth, type Principal } from "./auth/service.ts";
+import { actionsApi } from "./actions/api.ts";
+import { runnerRoutes } from "./actions/runner.ts";
+import { Actions, type RunContext } from "./actions/service.ts";
 
 /** Bumped when the wire format changes; clients compare it via /healthz. */
 export const API_VERSION = 2;
@@ -35,6 +42,8 @@ type Ctx = {
   path: string;
   /** the repository this request is for */
   store: () => Promise<RepoStore>;
+  /** set when Actions is on: starts the workflows a push triggers */
+  onPush?: (push: { branch: string; from: string | null; to: string }) => void;
 };
 /** `readOnly`: a POST that only reads, so it needs read access instead of write. */
 type Route = { method?: "POST"; readOnly?: boolean; handle: (ctx: Ctx) => Promise<Response> };
@@ -54,22 +63,6 @@ const guarded =
 /** Tree of the first parent (the one a diff is shown against), or null for a root commit. */
 const parentTreeOf = async (store: RepoStore, commit: Commit) =>
   commit.parents[0] ? (await readCommit(store, commit.parents[0])).treeHash : null;
-
-/** Lines of one file's diff sent at most, and of a whole changeset's diff. The rest is counted in `truncated`. */
-const MAX_DIFF_FILE_LINES = 3000;
-const MAX_DIFF_RESPONSE_LINES = 20_000;
-/** Blobs above this are not line-diffed. */
-const MAX_DIFF_BLOB_BYTES = 1024 * 1024;
-
-/** A blob's text for diffing: "" when absent, null when binary or too large to diff. */
-async function readDiffText(store: RepoStore, blobHash: string | null): Promise<string | null> {
-  if (!blobHash) return "";
-  const raw = await store.getRaw(blobHash).catch(() => null);
-  if (!raw) return "";
-  if (raw.byteLength > MAX_DIFF_BLOB_BYTES || raw.subarray(0, 8000).includes(0)) return null;
-  const text = new TextDecoder().decode(raw);
-  return text.includes("\uFFFD") ? null : text;
-}
 
 /** Branch names become ref file paths in fs mode, so only plain path segments are allowed. */
 const BRANCH_RE = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9._\/-]{1,200}$/;
@@ -128,40 +121,8 @@ async function diff({ store: open, url }: Ctx) {
   const hash = await resolveRev(store, rev);
   const commit = await readCommit(store, hash);
   const parentTree = await parentTreeOf(store, commit);
-  const loader = treeLoader(store);
-
-  const changes = await diffTrees(parentTree, commit.treeHash, loader);
-  // One file at a time, and the response capped: a changeset touching hundreds of files would
-  // otherwise hold every blob and every line in memory at once and OOM the pod.
-  const files = [];
-  let linesLeft = MAX_DIFF_RESPONSE_LINES;
-  for (const c of changes) {
-    const oldBlobHash = await findBlobHash(parentTree, c.path, loader);
-    const newBlobHash = await findBlobHash(commit.treeHash, c.path, loader);
-    const [oldText, newText] = [await readDiffText(store, oldBlobHash), await readDiffText(store, newBlobHash)];
-    const binary = oldText === null || newText === null;
-    const hunks = binary ? [] : computeLineDiff(oldText, newText);
-    const shown = hunks.slice(0, Math.max(0, Math.min(MAX_DIFF_FILE_LINES, linesLeft)));
-    linesLeft -= shown.length;
-    files.push({
-      path: c.path,
-      status: c.status,
-      oldBlobHash,
-      newBlobHash,
-      additions: hunks.filter((h) => h.type === "add").length,
-      deletions: hunks.filter((h) => h.type === "del").length,
-      binary,
-      truncated: hunks.length - shown.length,
-      hunks: shown,
-    });
-  }
-
-  const sum = (key: "additions" | "deletions") => files.reduce((n, f) => n + f[key], 0);
-  return Response.json({
-    commit: { hash, ...commit },
-    summary: { filesCount: files.length, additions: sum("additions"), deletions: sum("deletions") },
-    files,
-  });
+  const { files, summary } = await fileDiffs(store, parentTree, commit.treeHash);
+  return Response.json({ commit: { hash, ...commit }, summary, files });
 }
 
 async function diffSteps({ store: open, url }: Ctx) {
@@ -377,7 +338,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R
   return out;
 }
 
-async function updateRef({ store: open, req }: Ctx) {
+async function updateRef({ store: open, req, onPush }: Ctx) {
   const store = await open();
   const body = (await req.json()) as { branch?: string; commit?: string; expectedOldCommit?: string | null };
   const branch = branchParam(body.branch);
@@ -395,6 +356,7 @@ async function updateRef({ store: open, req }: Ctx) {
   // compare-and-swap: of two pushes racing from the same base, exactly one wins
   if (!(await store.casRef(branch, current, commit))) return conflict();
   await store.recordPush?.({ branch, from: current, to: commit, changesets });
+  onPush?.({ branch, from: current, to: commit });
   return Response.json({ success: true, branch, commit });
 }
 
@@ -436,7 +398,8 @@ const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 
 /** Prints one line per request; failed requests also get the error message the client received. */
 async function logRequest(req: Request, url: URL, res: Response) {
-  let line = `${req.method} ${url.pathname}${url.search} -> ${res.status}`;
+  const shown = url.pathname.replace(/[0-9a-f]{48}/, "***");
+  let line = `${req.method} ${shown}${url.search} -> ${res.status}`;
   if (res.status >= 400) line += `  ${await res.clone().text()}`;
   console.log(line);
 }
@@ -448,7 +411,12 @@ export function createServer(
   provider: StoreProvider = fsProvider(cwd, process.env.OVC_REPOS_DIR),
   /** Accounts, tokens and per-repo permissions. Without it every repository is open (local fs use). */
   auth?: Auth,
+  /** CI. Needs `auth`: runs belong to repositories and their members. */
+  actions?: Actions,
+  /** The model that reviews pull requests; null = ovc-ai is off. */
+  aiConfig = readAiConfig(),
 ) {
+  const reviewer = auth && new AiReviewer(auth, provider, aiConfig);
   const server = Bun.serve({
     port,
     maxRequestBodySize: 128 * 1024 * 1024,
@@ -459,18 +427,31 @@ export function createServer(
       return res;
     },
   });
-  return server;
+  // tests drive the reviewer's sweep directly
+  return Object.assign(server, { reviewer });
 
   async function dispatch(req: Request, url: URL): Promise<Response> {
     if (url.pathname === "/healthz") {
       return Response.json({ ok: true, apiVersion: API_VERSION, store: provider.kind });
     }
 
+    // runners authenticate with their job's secret, not as a user
+    if (actions) {
+      const res = await runnerRoutes(actions, req, url);
+      if (res) return res;
+    }
+
     let principal: Promise<Principal | null> | undefined;
     const who = () => (principal ??= auth!.authenticate(req));
     if (auth) {
-      const res = await authRoutes(auth, req, url, who, server, provider.destroy && ((id) => provider.destroy!(id)));
+      const purge = provider.destroy && (async (id: string) => {
+        await actions?.purge(id);
+        await provider.destroy!(id);
+      });
+      const res = await authRoutes(auth, req, url, who, server, purge);
       if (res) return res;
+      const pulls = await pullRoutes(auth, provider, req, url, who, reviewer!, actions);
+      if (pulls) return pulls;
     }
 
     // /<owner>/<repo>/api/... or the legacy /api/... (repository "default")
@@ -484,11 +465,14 @@ export function createServer(
     }
     const notFound = () => new Response("Not Found", { status: 404 });
     const route = REPO_ROUTES[path] ?? (key === "default" && !auth && provider.kind === "fs" ? WORKING_COPY_ROUTES[path] : undefined);
+    const ci = actions && auth && /^\/api\/actions(\/(run|log|enable|dispatch|cancel|rerun))?$/.test(path)
+      && (req.method === "POST") === /\/(enable|dispatch|cancel|rerun)$/.test(path);
     const handle =
-      route && (!route.method || route.method === req.method) ? route.handle
+      ci ? null
+      : route && (!route.method || route.method === req.method) ? route.handle
       : path.startsWith("/api/objects/") && req.method === "GET" ? guarded(object)
       : null;
-    if (!handle) {
+    if (!handle && !ci) {
       if (url.pathname === "/") {
         // the UI is the Next.js app in web/ (the old HTML dashboard was removed)
         return Response.json({ service: "ovc-api", apiVersion: API_VERSION, health: "/healthz" });
@@ -497,21 +481,37 @@ export function createServer(
     }
 
     let storeKey = key;
+    let repoName = key;
     if (auth) {
       // with accounts on, every repository is private: /api/* (no owner) doesn't exist
       if (key === "default") return notFound();
       const [owner, name] = key.split("/") as [string, string];
       try {
         // every POST on a repository is part of a push, except the read-only ones
-        const need = req.method === "POST" && !route?.readOnly ? "write" : "read";
+        // turning Actions on lets a repository run code on our machines: owners only
+        const need = path === "/api/actions/enable" ? "owner" : req.method === "POST" && !route?.readOnly ? "write" : "read";
         const { repo } = await auth.authorize(await who(), owner, name, need);
         storeKey = repo._id.toHexString(); // objects and refs are keyed by id, so renames don't move data
+        repoName = `${repo.owner}/${repo.name}`;
       } catch (e) {
         return errorResponse(e);
       }
     }
     let opened: Promise<RepoStore> | undefined;
-    return handle({ req, url, cwd, path, store: () => (opened ??= provider.open(storeKey)) });
+    const store = () => (opened ??= provider.open(storeKey));
+    const runContext = async (): Promise<RunContext> =>
+      ({ repo: storeKey, repoName, store: await store(), actor: (await who())!.user.username });
+    if (ci) {
+      return actionsApi(actions!, await runContext(), req, url, path).catch((e) => badRequest((e as Error).message));
+    }
+    // never awaited: a problem in Actions or ovc-ai must not fail or slow a push
+    const onPush = auth
+      ? (push: { branch: string; from: string | null; to: string }) => {
+          if (actions) void runContext().then((c) => actions.onPush(c, push)).catch((e) => console.error("actions trigger failed:", e));
+          void reviewer?.onPush(storeKey, push.branch).catch((e) => console.error("ovc-ai trigger failed:", e));
+        }
+      : undefined;
+    return handle!({ req, url, cwd, path, store, onPush });
   }
 }
 
@@ -526,9 +526,21 @@ if (import.meta.main) {
     ? await Auth.create((provider as Awaited<ReturnType<typeof cloudProvider>>).db, {
         signup: process.env.OVC_SIGNUP === "open" ? "open" : "closed",
         proxySecret: process.env.OVC_PROXY_SECRET || undefined,
+        secretsKey: process.env.OVC_SECRETS_KEY || undefined,
       })
     : undefined;
-  const server = createServer(repoDir, PORT, true, provider, auth);
+  // CI is opt-in: it runs repository code, and needs a dispatcher holding the same secret
+  const secret = process.env.OVC_ACTIONS_DISPATCH_SECRET;
+  const actions = auth && secret
+    ? await Actions.create(
+        (provider as Awaited<ReturnType<typeof cloudProvider>>).db,
+        provider,
+        process.env.OVC_ACTIONS_URL || `http://host.docker.internal:${PORT}`,
+        secret,
+        process.env.OVC_SECRETS_KEY || undefined,
+      )
+    : undefined;
+  const server = createServer(repoDir, PORT, true, provider, auth, actions);
   console.log(`🚀 OVC Server listening on http://localhost:${server.port} (store: ${provider.kind})`);
   if (!cloud) {
     console.log(`Serving repository at: ${repoDir}`);
