@@ -52,7 +52,10 @@ export async function actionsApi(actions: Actions, ctx: RunContext, req: Request
     return Response.json(summary(await actions.rerun(ctx, run)), { status: 201 });
   }
   if (path === "/api/actions/run") {
-    const jobs = await actions.jobs.find({ run: run._id }).sort({ _id: 1 }).toArray();
+    // in the order the file lists them; a broken file has no jobs
+    const order = run.error ? [] : Object.keys(parseWorkflow(run.source).jobs);
+    const jobs = (await actions.jobs.find({ run: run._id }).sort({ _id: 1 }).toArray())
+      .sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
     return Response.json({
       run: summary(run),
       jobs: jobs.map((j) => ({
