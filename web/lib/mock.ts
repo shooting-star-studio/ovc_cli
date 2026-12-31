@@ -691,7 +691,8 @@ async function route(req: Request): Promise<Response> {
       const before = parent ? repo.snapshots.get(parent.treeHash)! : new Map<string, FileEntry>();
       const after = repo.snapshots.get(c.treeHash)!;
       // like the API's diffTrees: path by path, so a rename is a delete plus an add
-      const paths = [...new Set([...before.keys(), ...after.keys()])].sort();
+      const only = q.get("path");
+      const paths = [...new Set([...before.keys(), ...after.keys()])].sort().filter((p) => only === null || p === only);
       const files: WireFileDiff[] = [];
       for (const path of paths) {
         const a = before.get(path);
