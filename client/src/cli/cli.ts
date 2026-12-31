@@ -50,6 +50,8 @@ mounts (a lazily downloaded working copy of a server repository):
 version control (inside a mount, or in a plain folder after ovc init):
   init                     create an empty repository in the current directory
   add <file...>            add file contents to the staging index
+  ignore <pattern>...      add patterns to .ovcignore, so matching files aren't committed
+  untrack <path>...        stop tracking files but keep them on disk (then commit)
   status                   show staged, unstaged, and untracked changes
   commit -m <message>      snapshot the staged tree
   log                      show commit history
@@ -442,6 +444,22 @@ const commands: Record<string, Command> = {
       return 1;
     }
     await (await openRepo(cwd)).add(args, cwd);
+    return 0;
+  },
+
+  async ignore(args, cwd) {
+    if (!args.length) throw new Error("usage: ovc ignore <pattern>...   e.g. ovc ignore .env '*.log'");
+    const tracked = await (await openRepo(cwd)).ignore(args);
+    if (tracked.length) {
+      console.log(`Already tracked, so still committed: ${tracked.join(", ")}`);
+      console.log('To leave them out, run "ovc untrack <path>" and commit.');
+    }
+    return 0;
+  },
+
+  async untrack(args, cwd) {
+    if (!args.length) throw new Error("usage: ovc untrack <path>...");
+    for (const path of await (await openRepo(cwd)).untrack(args, cwd)) console.log(`untracked ${path}`);
     return 0;
   },
 
