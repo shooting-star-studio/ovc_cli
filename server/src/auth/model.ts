@@ -119,6 +119,8 @@ export type ReviewDoc = {
   headSha: string;
   status: "running" | "done" | "error";
   startedAt: Date;
+  /** written every 30 s while running; a review whose beat stops was lost with its process */
+  beatAt?: Date;
   finishedAt?: Date;
   error?: string;
   inputTokens?: number;
@@ -171,5 +173,6 @@ export async function ensureIndexes(db: Db) {
     c.comments.createIndex({ repo: 1 }),
     c.reviews.createIndex({ pull: 1, headSha: 1 }, { unique: true }),
     c.reviews.createIndex({ repo: 1 }),
+    c.reviews.createIndex({ status: 1, beatAt: 1 }),
   ]);
 }

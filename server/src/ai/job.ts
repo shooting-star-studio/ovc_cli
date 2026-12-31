@@ -13,8 +13,12 @@ import { review, type Review } from "./reviewer.ts";
 
 /** Comments by ovc-ai carry no user: this id stands in for one. */
 const BOT_ID = new ObjectId("000000000000000000000000");
-/** A review still "running" after this was lost with its process and may be started again. */
-const STALE_MS = 30 * 60_000;
+/** A running review writes `beatAt` this often... */
+const BEAT_MS = 30_000;
+/** ...so one silent for this long was lost with its process (a restart, a crash) and is started again. */
+const STALE_MS = 2 * 60_000;
+/** How often to look for lost reviews. */
+const SWEEP_MS = 60_000;
 const MAX_PARALLEL = 2;
 
 const ORDER = { high: 0, medium: 1, low: 2 };
@@ -43,7 +47,33 @@ export class AiReviewer {
     private provider: StoreProvider,
     /** the server's model (OVC_AI_*), used by repositories without their own */
     readonly config: AiConfig | null,
-  ) {}
+  ) {
+    const sweep = () => void this.sweep().catch((e) => console.error("ovc-ai sweep failed:", e));
+    // soon after a restart: reviews lost with the old process go stale while it was down
+    setTimeout(sweep, 5_000).unref();
+    setInterval(sweep, SWEEP_MS).unref();
+  }
+
+  /** Filter for a "running" review nobody is working on any more. */
+  private static stale = () => {
+    const cutoff = new Date(Date.now() - STALE_MS);
+    return { $or: [{ beatAt: { $lt: cutoff } }, { beatAt: { $exists: false }, startedAt: { $lt: cutoff } }] };
+  };
+
+  /** Starts again each lost review whose pull request is still open at the same head; marks the rest failed. */
+  async sweep(): Promise<void> {
+    const lost = await this.auth.c.reviews.find({ status: "running", ...AiReviewer.stale() }).limit(50).toArray();
+    for (const r of lost) {
+      const pull = await this.auth.c.pulls.findOne({ _id: r.pull, state: "open" });
+      const repo = pull && (await this.auth.c.repos.findOne({ _id: pull.repo }));
+      const head = repo && (await (await this.provider.open(repo._id.toHexString())).getRef(pull.head));
+      if (repo?.aiReview && head === r.headSha && (await this.start(repo, pull))) continue;
+      await this.auth.c.reviews.updateOne(
+        { _id: r._id, status: "running", ...AiReviewer.stale() },
+        { $set: { status: "error", error: "the review was interrupted", finishedAt: new Date() } },
+      );
+    }
+  }
 
   /** Where a repository's API key is sealed: a sealed key copied to another repository won't open. */
   static keyContext = (repo: RepoDoc) => `${repo._id.toHexString()}/ovc-ai`;
@@ -90,8 +120,8 @@ export class AiReviewer {
     const key = { pull: pull._id, headSha: head };
     try {
       await this.auth.c.reviews.updateOne(
-        { ...key, $or: [{ status: { $ne: "running" } }, { startedAt: { $lt: new Date(Date.now() - STALE_MS) } }] },
-        { $set: { status: "running", startedAt: new Date(), repo: repo._id }, $unset: { error: "" } },
+        { ...key, $or: [{ status: { $ne: "running" } }, AiReviewer.stale()] },
+        { $set: { status: "running", startedAt: new Date(), beatAt: new Date(), repo: repo._id }, $unset: { error: "" } },
         { upsert: true },
       );
     } catch (e) {
@@ -99,8 +129,10 @@ export class AiReviewer {
       throw e;
     }
 
+    // waiting for a slot counts as alive too
+    const beat = setInterval(() => void this.auth.c.reviews.updateOne({ ...key, status: "running" }, { $set: { beatAt: new Date() } }).catch(() => {}), BEAT_MS);
     void this.slot(async () => {
-      await this.auth.c.reviews.updateOne(key, { $set: { startedAt: new Date() } });
+      await this.auth.c.reviews.updateOne(key, { $set: { startedAt: new Date(), beatAt: new Date() } });
       const load = (h: string) => readCommit(store, h);
       const ancestor = await mergeBase(base, head, load);
       const treeHash = (await load(head)).treeHash;
@@ -125,7 +157,7 @@ export class AiReviewer {
       console.error(`ovc-ai review of ${repo.owner}/${repo.name}#${pull.number} failed:`, e);
       const error = String((e as Error).message ?? e).slice(0, 500);
       await this.auth.c.reviews.updateOne(key, { $set: { status: "error", error, finishedAt: new Date() } }).catch(() => {});
-    });
+    }).finally(() => clearInterval(beat));
     return true;
   }
 

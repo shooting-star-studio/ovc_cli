@@ -427,7 +427,8 @@ export function createServer(
       return res;
     },
   });
-  return server;
+  // tests drive the reviewer's sweep directly
+  return Object.assign(server, { reviewer });
 
   async function dispatch(req: Request, url: URL): Promise<Response> {
     if (url.pathname === "/healthz") {

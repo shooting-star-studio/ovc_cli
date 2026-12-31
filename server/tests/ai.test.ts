@@ -130,6 +130,7 @@ for (const provider of ["openai", "anthropic", "gemini"] as const) {
     const sid: Record<string, string> = {};
     const at = "/repos/alice/demo";
     let pushToken = "";
+    const reviewer = () => server.reviewer!;
 
     const api = async (method: string, path: string, who = "alice", body?: unknown) => {
       const headers = { Authorization: `Session ${sid[who]}`, "Content-Type": "application/json" };
@@ -297,6 +298,25 @@ for (const provider of ["openai", "anthropic", "gemini"] as const) {
         await Bun.sleep(50);
       }
       expect(r.ai.review).toMatchObject({ headSha: head, status: "done" });
+      expect(r.comments.length).toBe(before + 1);
+    });
+
+    test("a review lost with its process is started again", async () => {
+      failing = false;
+      const pull = await store.db.collection("pull_requests").findOne({ number: 2, state: "open" });
+      const head = (await api("GET", `${at}/pulls/2`)).json.headSha;
+      // as a crash leaves it: running, no beat for 10 minutes
+      const old = new Date(Date.now() - 10 * 60_000);
+      await store.db.collection("pull_reviews").updateOne({ pull: pull!._id, headSha: head }, { $set: { status: "running", startedAt: old, beatAt: old } });
+      const before = (await api("GET", `${at}/pulls/2`)).json.comments.length;
+      await reviewer().sweep();
+      let r: any;
+      for (let i = 0; i < 100; i++) {
+        r = (await api("GET", `${at}/pulls/2`)).json;
+        if (r.ai.review?.status === "done" && r.comments.length > before) break;
+        await Bun.sleep(50);
+      }
+      expect(r.ai.review).toMatchObject({ status: "done", headSha: head });
       expect(r.comments.length).toBe(before + 1);
     });
 
