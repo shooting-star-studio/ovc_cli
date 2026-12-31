@@ -4,10 +4,14 @@ import { sha256 } from "@ovc/shared/core/hash.ts";
 import {
   collections,
   ensureIndexes,
+  isBaseRole,
+  isOrgRole,
   isPerm,
   isRole,
   ROLE_RANK,
   type Collections,
+  type OrgDoc,
+  type OrgRole,
   type Perm,
   type RepoDoc,
   type Role,
@@ -27,6 +31,9 @@ export class HttpError extends Error {
 const unauthorized = () => new HttpError(401, "authentication required");
 /** Not a member (or a token not scoped to it) looks the same as a missing repo: no existence leak. */
 const repoNotFound = (owner: string, name: string) => new HttpError(404, `repository not found: ${owner}/${name}`);
+/** Same rule for organizations: outsiders can't tell a private org from a missing one. */
+const orgNotFound = (name: string) => new HttpError(404, `organization not found: ${name}`);
+const maxRole = (a: Role | null, b: Role | null): Role | null => (!a ? b : !b ? a : ROLE_RANK[a] >= ROLE_RANK[b] ? a : b);
 
 export const SESSION_DAYS = 14;
 /** Failed logins before a lockout: per username, and (looser, since NAT/proxies share IPs) per IP. */
@@ -38,6 +45,7 @@ const TOKEN_PREFIX = "ovc_pat_";
 /** Usernames double as the first URL segment, so routes and web pages are reserved. */
 const RESERVED = new Set([
   "api", "auth", "tokens", "repos", "healthz", "settings", "login", "logout", "signup", "new", "dashboard", "repositories", "welcome", "install",
+  "orgs", "organizations",
   "admin", "static", "_next", "favicon.ico", "robots.txt",
 ]);
 const USERNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
@@ -112,6 +120,7 @@ export class Auth {
     }
     if (!EMAIL_RE.test(email) || email.length > 254) throw new HttpError(400, "invalid email");
     if (password.length < 8 || password.length > 256) throw new HttpError(400, "password must be 8-256 characters");
+    if (await this.c.orgs.findOne({ name: username })) throw new HttpError(409, "username or email already taken");
     const user: UserDoc = {
       _id: new ObjectId(),
       username,
@@ -243,7 +252,7 @@ export class Auth {
       }
       const [owner, repoName] = String(s.repo ?? "").split("/");
       const repo = owner && repoName ? await this.findRepo(owner, repoName) : null;
-      if (!repo || !(await this.roleOf(p.user._id, repo._id))) throw new HttpError(400, `no such repository: ${s.repo}`);
+      if (!repo || !(await this.roleOf(p.user._id, repo))) throw new HttpError(400, `no such repository: ${s.repo}`);
       scopes.push({ repo: repo._id.toHexString(), perm: s.perm });
     }
     const token = TOKEN_PREFIX + base62(randomBytes(32));
@@ -296,8 +305,23 @@ export class Auth {
     return this.c.repos.findOne({ owner: owner.toLowerCase(), nameKey: name.toLowerCase() });
   }
 
-  async roleOf(userId: ObjectId, repoId: ObjectId): Promise<Role | null> {
+  /** The role granted on the repository itself, ignoring any organization. */
+  async directRole(userId: ObjectId, repoId: ObjectId): Promise<Role | null> {
     return (await this.c.members.findOne({ _id: { repo: repoId, user: userId } }))?.role ?? null;
+  }
+
+  /**
+   * The user's role on `repo`. For an organization's repository: org owners are owners, other org
+   * members get at least the org's base role; a direct role on the repository can raise either.
+   */
+  async roleOf(userId: ObjectId, repo: RepoDoc): Promise<Role | null> {
+    const direct = await this.directRole(userId, repo._id);
+    if (direct === "owner") return direct;
+    const org = await this.c.orgs.findOne({ name: repo.owner });
+    if (!org) return direct;
+    const om = await this.orgRoleOf(userId, org._id);
+    if (om === "owner") return "owner";
+    return om && org.baseRole !== "none" ? maxRole(direct, org.baseRole) : direct;
   }
 
   /**
@@ -305,7 +329,7 @@ export class Auth {
    * Null when the user is not a member or the token does not cover the repository.
    */
   async effectiveRole(p: Principal, repo: RepoDoc): Promise<Role | null> {
-    const role = await this.roleOf(p.user._id, repo._id);
+    const role = await this.roleOf(p.user._id, repo);
     if (!role || p.via === "session") return role;
     const id = repo._id.toHexString();
     const scope = p.token!.scopes.find((s) => s.repo === id) ?? p.token!.scopes.find((s) => s.repo === "*");
@@ -323,15 +347,21 @@ export class Auth {
     return { repo, role };
   }
 
-  async createRepo(p: Principal, input: { name?: unknown }) {
+  /** Creates a repository owned by the caller, or by `input.owner`, an organization the caller belongs to. */
+  async createRepo(p: Principal, input: { name?: unknown; owner?: unknown }) {
     this.requireSession(p);
+    const owner = String(input.owner ?? p.user.username).trim().toLowerCase();
+    if (owner !== p.user.username) {
+      const org = await this.c.orgs.findOne({ name: owner });
+      if (!org || !(await this.orgRoleOf(p.user._id, org._id))) throw orgNotFound(owner);
+    }
     const name = String(input.name ?? "").trim();
     if (!REPO_NAME_RE.test(name) || name === "." || name === "..") {
       throw new HttpError(400, "name: up to 100 letters, digits, '.', '_' or '-', starting with a letter or digit");
     }
     const repo: RepoDoc = {
       _id: new ObjectId(),
-      owner: p.user.username,
+      owner,
       name,
       nameKey: name.toLowerCase(),
       defaultBranch: "main",
@@ -340,7 +370,7 @@ export class Auth {
     try {
       await this.c.repos.insertOne(repo);
     } catch (e) {
-      if (e instanceof MongoServerError && e.code === 11000) throw new HttpError(409, `${p.user.username}/${name} already exists`);
+      if (e instanceof MongoServerError && e.code === 11000) throw new HttpError(409, `${owner}/${name} already exists`);
       throw e;
     }
     await this.c.members.insertOne({ _id: { repo: repo._id, user: p.user._id }, role: "owner", addedAt: new Date() });
@@ -371,7 +401,15 @@ export class Auth {
   async listRepos(p: Principal | null) {
     if (!p) throw unauthorized();
     const members = await this.c.members.find({ "_id.user": p.user._id }).toArray();
-    const repos = await this.c.repos.find({ _id: { $in: members.map((m) => m._id.repo) } }).sort({ owner: 1, nameKey: 1 }).toArray();
+    // plus every repository of an organization that grants the user something on all of them
+    const memberships = await this.c.orgMembers.find({ "_id.user": p.user._id }).toArray();
+    const orgs = await this.c.orgs.find({ _id: { $in: memberships.map((m) => m._id.org) } }).toArray();
+    const ownerRole = new Map(memberships.map((m) => [m._id.org.toHexString(), m.role]));
+    const orgNames = orgs.filter((o) => ownerRole.get(o._id.toHexString()) === "owner" || o.baseRole !== "none").map((o) => o.name);
+    const repos = await this.c.repos
+      .find({ $or: [{ _id: { $in: members.map((m) => m._id.repo) } }, { owner: { $in: orgNames } }] })
+      .sort({ owner: 1, nameKey: 1 })
+      .toArray();
     const out = [];
     for (const r of repos) {
       const role = await this.effectiveRole(p, r);
@@ -397,8 +435,8 @@ export class Auth {
     if (!isRole(input.role)) throw new HttpError(400, 'role must be "read", "write" or "owner"');
     const user = await this.c.users.findOne({ username: String(input.username ?? "").trim().toLowerCase() });
     if (!user) throw new HttpError(404, `no such user: ${input.username}`);
-    const current = await this.roleOf(user._id, repo._id);
-    if (current === "owner" && input.role !== "owner") await this.assertAnotherOwner(repo._id, user._id);
+    const current = await this.directRole(user._id, repo._id);
+    if (current === "owner" && input.role !== "owner") await this.assertAnotherOwner(repo, user._id);
     await this.c.members.updateOne(
       { _id: { repo: repo._id, user: user._id } },
       { $set: { role: input.role }, $setOnInsert: { addedAt: new Date() } },
@@ -411,15 +449,144 @@ export class Auth {
     const { repo } = await this.authorize(p, owner, name, "owner");
     this.requireSession(p);
     const user = await this.c.users.findOne({ username: username.toLowerCase() });
-    const role = user && (await this.roleOf(user._id, repo._id));
+    const role = user && (await this.directRole(user._id, repo._id));
     if (!user || !role) throw new HttpError(404, `${username} is not a member`);
-    if (role === "owner") await this.assertAnotherOwner(repo._id, user._id);
+    if (role === "owner") await this.assertAnotherOwner(repo, user._id);
     await this.c.members.deleteOne({ _id: { repo: repo._id, user: user._id } });
   }
 
-  private async assertAnotherOwner(repoId: ObjectId, exceptUser: ObjectId) {
-    const others = await this.c.members.countDocuments({ "_id.repo": repoId, role: "owner", "_id.user": { $ne: exceptUser } });
+  /** A user's repository needs a direct owner; an organization's always has the org owners. */
+  private async assertAnotherOwner(repo: RepoDoc, exceptUser: ObjectId) {
+    if (await this.c.orgs.findOne({ name: repo.owner })) return;
+    const others = await this.c.members.countDocuments({ "_id.repo": repo._id, role: "owner", "_id.user": { $ne: exceptUser } });
     if (others === 0) throw new HttpError(400, "a repository needs at least one owner");
+  }
+
+  // ------------------------------------------------------------ organizations
+
+  async orgRoleOf(userId: ObjectId, orgId: ObjectId): Promise<OrgRole | null> {
+    return (await this.c.orgMembers.findOne({ _id: { org: orgId, user: userId } }))?.role ?? null;
+  }
+
+  /** The organization `name` and the caller's role in it; 404 unless the caller is a member. */
+  private async orgFor(p: Principal | null, name: string, need: OrgRole = "member") {
+    if (!p) throw unauthorized();
+    const org = await this.c.orgs.findOne({ name: name.toLowerCase() });
+    const role = org && (await this.orgRoleOf(p.user._id, org._id));
+    if (!org || !role) throw orgNotFound(name);
+    if (need === "owner" && role !== "owner") throw new HttpError(403, "organization owner access required");
+    return { org, role };
+  }
+
+  describeOrg(o: OrgDoc, role: OrgRole) {
+    return { id: o._id.toHexString(), name: o.name, displayName: o.displayName, baseRole: o.baseRole, createdAt: o.createdAt, role };
+  }
+
+  /** Creates an organization with the caller as its first owner. Its name must not be a username. */
+  async createOrg(p: Principal, input: { name?: unknown; displayName?: unknown }) {
+    this.requireSession(p);
+    const name = String(input.name ?? "").trim().toLowerCase();
+    if (!USERNAME_RE.test(name) || RESERVED.has(name)) {
+      throw new HttpError(400, "name: 1-39 lowercase letters, digits or '-', not starting or ending with '-'");
+    }
+    const displayName = String(input.displayName ?? "").trim() || name;
+    if (displayName.length > 100) throw new HttpError(400, "display name: at most 100 characters");
+    if (await this.c.users.findOne({ username: name })) throw new HttpError(409, `the name ${name} is already taken`);
+    const org: OrgDoc = { _id: new ObjectId(), name, displayName, baseRole: "read", createdAt: new Date() };
+    try {
+      await this.c.orgs.insertOne(org);
+    } catch (e) {
+      if (e instanceof MongoServerError && e.code === 11000) throw new HttpError(409, `the name ${name} is already taken`);
+      throw e;
+    }
+    await this.c.orgMembers.insertOne({ _id: { org: org._id, user: p.user._id }, role: "owner", addedAt: new Date() });
+    return this.describeOrg(org, "owner");
+  }
+
+  /** Organizations the caller belongs to, with their role in each. */
+  async listOrgs(p: Principal | null) {
+    if (!p) throw unauthorized();
+    const ms = await this.c.orgMembers.find({ "_id.user": p.user._id }).toArray();
+    const role = new Map(ms.map((m) => [m._id.org.toHexString(), m.role]));
+    const orgs = await this.c.orgs.find({ _id: { $in: ms.map((m) => m._id.org) } }).sort({ name: 1 }).toArray();
+    return orgs.map((o) => this.describeOrg(o, role.get(o._id.toHexString())!));
+  }
+
+  async getOrg(p: Principal | null, name: string) {
+    const { org, role } = await this.orgFor(p, name);
+    return this.describeOrg(org, role);
+  }
+
+  /** Changes the display name or the base role. Owners only, from a web session. */
+  async updateOrg(p: Principal | null, name: string, input: { displayName?: unknown; baseRole?: unknown }) {
+    const { org } = await this.orgFor(p, name, "owner");
+    this.requireSession(p);
+    const set: Partial<OrgDoc> = {};
+    if (input.displayName !== undefined) {
+      const d = String(input.displayName).trim();
+      if (!d || d.length > 100) throw new HttpError(400, "display name: 1-100 characters");
+      set.displayName = d;
+    }
+    if (input.baseRole !== undefined) {
+      if (!isBaseRole(input.baseRole)) throw new HttpError(400, 'baseRole must be "none", "read" or "write"');
+      set.baseRole = input.baseRole;
+    }
+    await this.c.orgs.updateOne({ _id: org._id }, { $set: set });
+    return this.describeOrg({ ...org, ...set }, "owner");
+  }
+
+  /** Deletes an organization that owns no repositories. Owners only, from a web session. */
+  async deleteOrg(p: Principal | null, name: string) {
+    const { org } = await this.orgFor(p, name, "owner");
+    this.requireSession(p);
+    if (await this.c.repos.countDocuments({ owner: org.name }, { limit: 1 })) {
+      throw new HttpError(400, "delete or move the organization's repositories first");
+    }
+    await this.c.orgs.deleteOne({ _id: org._id });
+    await this.c.orgMembers.deleteMany({ "_id.org": org._id });
+  }
+
+  async listOrgMembers(p: Principal | null, name: string) {
+    const { org } = await this.orgFor(p, name);
+    const ms = await this.c.orgMembers.find({ "_id.org": org._id }).toArray();
+    const users = await this.c.users.find({ _id: { $in: ms.map((m) => m._id.user) } }).toArray();
+    const byId = new Map(users.map((u) => [u._id.toHexString(), u.username]));
+    return ms
+      .map((m) => ({ username: byId.get(m._id.user.toHexString()) ?? "(deleted)", role: m.role, addedAt: m.addedAt }))
+      .sort((a, b) => a.username.localeCompare(b.username));
+  }
+
+  /** Adds a member or changes their role. Owners only, from a web session. */
+  async setOrgMember(p: Principal | null, name: string, input: { username?: unknown; role?: unknown }) {
+    const { org } = await this.orgFor(p, name, "owner");
+    this.requireSession(p);
+    if (!isOrgRole(input.role)) throw new HttpError(400, 'role must be "member" or "owner"');
+    const user = await this.c.users.findOne({ username: String(input.username ?? "").trim().toLowerCase() });
+    if (!user) throw new HttpError(404, `no such user: ${input.username}`);
+    if (input.role !== "owner" && (await this.orgRoleOf(user._id, org._id)) === "owner") await this.assertAnotherOrgOwner(org._id, user._id);
+    await this.c.orgMembers.updateOne(
+      { _id: { org: org._id, user: user._id } },
+      { $set: { role: input.role }, $setOnInsert: { addedAt: new Date() } },
+      { upsert: true },
+    );
+    return { username: user.username, role: input.role };
+  }
+
+  /** Removes a member; owners may remove anyone, a member may remove (leave) only themself. */
+  async removeOrgMember(p: Principal | null, name: string, username: string) {
+    const { org, role: mine } = await this.orgFor(p, name);
+    this.requireSession(p);
+    const user = await this.c.users.findOne({ username: username.toLowerCase() });
+    const role = user && (await this.orgRoleOf(user._id, org._id));
+    if (!user || !role) throw new HttpError(404, `${username} is not a member`);
+    if (mine !== "owner" && !user._id.equals(p!.user._id)) throw new HttpError(403, "organization owner access required");
+    if (role === "owner") await this.assertAnotherOrgOwner(org._id, user._id);
+    await this.c.orgMembers.deleteOne({ _id: { org: org._id, user: user._id } });
+  }
+
+  private async assertAnotherOrgOwner(orgId: ObjectId, exceptUser: ObjectId) {
+    const others = await this.c.orgMembers.countDocuments({ "_id.org": orgId, role: "owner", "_id.user": { $ne: exceptUser } });
+    if (others === 0) throw new HttpError(400, "an organization needs at least one owner");
   }
 }
 
