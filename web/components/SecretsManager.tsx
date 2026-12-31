@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useRouter } from "next/navigation";
@@ -12,16 +13,17 @@ import { Icon } from "./app/bits";
 import { When } from "./ui";
 
 type Kind = "secrets" | "variables";
-/** `update`: the name is fixed and the entry exists. */
-type Draft = { name: string; value: string; update: boolean };
+type Draft = { name: string; value: string };
 
-const EMPTY: Draft = { name: "", value: "", update: false };
+const EMPTY: Draft = { name: "", value: "" };
 
 /** A repository's secrets and variables, as on GitHub. Secret values go in and never come back. */
 export function SecretsManager({ owner, repo, secrets, variables }: { owner: string; repo: string; secrets: Secret[]; variables: Variable[] }) {
   const router = useRouter();
   const [kind, setKind] = useState<Kind>("secrets");
   const [draft, setDraft] = useState<Draft>(EMPTY);
+  /** the entry open in the update dialog */
+  const [editing, setEditing] = useState<Draft | null>(null);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -44,10 +46,17 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
     }
   }
 
-  /** Pasting `KEY=value` lines into the name field adds them all; a name alone pastes as usual. */
-  function paste(e: React.ClipboardEvent<HTMLInputElement>) {
+  /**
+   * Pasting `KEY=value` lines into the form adds them all. In the value field this needs an empty
+   * name and at least two clean lines, so that a value containing '=' still pastes as usual.
+   */
+  function paste(e: React.ClipboardEvent, field: "name" | "value") {
     const text = e.clipboardData.getData("text");
-    if (draft.update || !text.includes("=")) return;
+    if (!text.includes("=")) return;
+    if (field === "value") {
+      const found = parseEnv(text);
+      if (draft.name.trim() || found.bad.length || found.entries.length < 2) return;
+    }
     e.preventDefault();
     if (busy !== null) return;
     setError("");
@@ -81,14 +90,23 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
     });
   }
 
-  function save(e: React.FormEvent) {
+  function add(e: React.FormEvent) {
     e.preventDefault();
     const name = draft.name.trim();
     // PUT replaces; don't overwrite an entry the user thinks they are adding
-    if (!draft.update && entries.some((x) => x.name.toUpperCase() === name.toUpperCase())) return setError(`${name} already exists. Use Update on it instead.`);
+    if (entries.some((x) => x.name.toUpperCase() === name.toUpperCase())) return setError(`${name} already exists. Use Update on it instead.`);
     run("save", async () => {
       await request("PUT", path(name), { value: draft.value });
       setDraft(EMPTY);
+    });
+  }
+
+  function update(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editing) return;
+    run("update", async () => {
+      await request("PUT", path(editing.name), { value: editing.value });
+      setEditing(null);
     });
   }
 
@@ -113,47 +131,65 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
           ? "For passwords, tokens and keys. A secret is stored encrypted and cannot be read back, only replaced or deleted."
           : "For settings that are not sensitive. Anyone who owns the repository can read them."}
       </p>
-      {error && <p className="err" role="alert">{error}</p>}
+      {error && !editing && <p className="err" role="alert">{error}</p>}
       {notice && <p className="note" role="status">{notice}</p>}
 
-      <form className="flat form" onSubmit={save}>
+      <form className="flat form" onSubmit={add}>
         <label>
           Name
           <Input
             value={draft.name}
             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-            onPaste={paste}
-            readOnly={draft.update}
+            onPaste={(e) => paste(e, "name")}
             required
             maxLength={100}
             pattern="[A-Za-z_][A-Za-z0-9_]*"
             autoComplete="off"
             placeholder={kind === "secrets" ? "API_TOKEN" : "DEPLOY_REGION"}
           />
-          <small>Letters, digits or &apos;_&apos;, not starting with a digit or GITHUB_. Paste <code>KEY=value</code> lines here to add them all at once.</small>
+          <small>Letters, digits or &apos;_&apos;, not starting with a digit or GITHUB_. Paste <code>KEY=value</code> lines to add them all at once.</small>
         </label>
-        <label>
-          Value
-          <textarea
-            value={draft.value}
-            onChange={(e) => setDraft({ ...draft, value: e.target.value })}
-            required
-            rows={4}
-            spellCheck={false}
-            autoComplete="off"
-          />
-        </label>
+        <ValueField
+          key={kind}
+          secret={kind === "secrets"}
+          value={draft.value}
+          onChange={(value) => setDraft({ ...draft, value })}
+          onPaste={(e) => paste(e, "value")}
+        />
         <div className="row">
           <Button type="submit" variant="fill" disabled={busy !== null}>
-            {busy === "save" ? "Saving…" : draft.update ? `Update ${one}` : `Add ${one}`}
+            {busy === "save" ? "Saving…" : `Add ${one}`}
           </Button>
-          {draft.update && (
-            <Button type="button" onClick={() => setDraft(EMPTY)}>
-              Cancel
-            </Button>
-          )}
         </div>
       </form>
+
+      <Dialog open={editing !== null} onOpenChange={(open) => !open && setEditing(null)}>
+        <DialogContent className="newdlg">
+          {editing && (
+            <form className="form" style={{ padding: 0 }} onSubmit={update}>
+              <DialogTitle asChild>
+                <h2 style={{ overflowWrap: "anywhere" }}>Update {editing.name}</h2>
+              </DialogTitle>
+              <ValueField
+                secret={kind === "secrets"}
+                label={kind === "secrets" ? "New value" : "Value"}
+                value={editing.value}
+                onChange={(value) => setEditing({ ...editing, value })}
+              />
+              {kind === "secrets" && <small>The current value cannot be shown. Saving replaces it.</small>}
+              {error && <p className="err" role="alert">{error}</p>}
+              <div className="row">
+                <Button type="submit" variant="fill" disabled={busy !== null}>
+                  {busy === "update" ? "Saving…" : `Update ${one}`}
+                </Button>
+                <DialogClose asChild>
+                  <Button type="button">Cancel</Button>
+                </DialogClose>
+              </div>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
 
       <div className="flat">
         <div className="tlist">
@@ -165,11 +201,9 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
               </span>
               <div style={{ overflowWrap: "anywhere" }}>
                 <b>{x.name}</b>
-                {x.value !== undefined && (
-                  <small>
-                    <code style={{ whiteSpace: "pre-wrap" }}>{x.value}</code>
-                  </small>
-                )}
+                <small>
+                  <code style={{ whiteSpace: "pre-wrap" }}>{x.value ?? "••••••••"}</code>
+                </small>
                 <small>
                   Updated <When iso={x.updatedAt} />
                 </small>
@@ -179,7 +213,7 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
                 className="more"
                 disabled={busy !== null}
                 onClick={() => {
-                  setDraft({ name: x.name, value: x.value ?? "", update: true });
+                  setEditing({ name: x.name, value: x.value ?? "" });
                   setError("");
                 }}
               >
@@ -193,7 +227,6 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
                   if (!confirm(`Delete the ${one} ${x.name}?`)) return;
                   run(`del:${x.name}`, async () => {
                     await request("DELETE", path(x.name));
-                    if (draft.name === x.name) setDraft(EMPTY);
                   });
                 }}
               >
@@ -203,6 +236,45 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
           ))}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** The value textarea. A secret is masked while typed, unless "Show" is on. */
+function ValueField({
+  secret,
+  label = "Value",
+  value,
+  onChange,
+  onPaste,
+}: {
+  secret: boolean;
+  label?: string;
+  value: string;
+  onChange: (value: string) => void;
+  onPaste?: (e: React.ClipboardEvent) => void;
+}) {
+  const [shown, setShown] = useState(false);
+  return (
+    <div style={{ display: "grid", gap: 8 }}>
+      <label>
+        {label}
+        <textarea
+          className={secret && !shown ? "masked" : undefined}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          onPaste={onPaste}
+          required
+          rows={4}
+          spellCheck={false}
+          autoComplete="off"
+        />
+      </label>
+      {secret && (
+        <button type="button" className="more" style={{ justifySelf: "start" }} onClick={() => setShown(!shown)}>
+          {shown ? "Hide value" : "Show value"}
+        </button>
+      )}
     </div>
   );
 }

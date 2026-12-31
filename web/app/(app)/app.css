@@ -287,7 +287,7 @@ a:hover>.pin,.pin:focus-visible{opacity:1}
 .form input:disabled{color:var(--dim)}
 .form textarea{background:light-dark(#ffffff,#000);border:1px solid var(--line2);border-radius:12px;padding:12px 14px;font:13px var(--font-recursive),monospace;color:light-dark(#000000,#fff);resize:vertical}
 .form textarea:focus{outline:0;border-color:light-dark(#000000,#fff)}
-.form input:read-only{color:var(--dim)}
+.form textarea.masked{-webkit-text-security:disc}
 .form small{color:var(--dim);font-size:13px}
 .form .row{display:flex;gap:10px;flex-wrap:wrap}
 .newtok{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;padding:18px 20px;border-bottom:1px solid var(--line)}
