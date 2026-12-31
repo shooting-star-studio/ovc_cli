@@ -452,6 +452,8 @@ export function createServer(
   const server = Bun.serve({
     port,
     maxRequestBodySize: 128 * 1024 * 1024,
+    // Bun closes a socket idle for 10s by default; a large /api/diff takes longer than that.
+    idleTimeout: 120,
     async fetch(req) {
       const url = new URL(req.url);
       const res = await dispatch(req, url);
