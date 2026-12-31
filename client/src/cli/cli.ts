@@ -31,6 +31,7 @@ import {
   type Operation,
 } from "@ovc/shared/storage/operation.ts";
 import { Repository } from "@ovc/shared/storage/repository.ts";
+import { progressPrinter } from "./progress.ts";
 import { setBlobDownloader, type PushResult } from "@ovc/shared/storage/sync.ts";
 
 const USAGE = `usage: ovc <command>
@@ -164,7 +165,13 @@ async function stopDaemon() {
  */
 async function viaDaemon<T>(req: Request): Promise<T> {
   await ensureDaemon();
-  const res = await send(req);
+  // push, fetch and blobs ask the daemon for progress and draw it on stderr
+  const printer = "progress" in req && req.progress ? progressPrinter() : null;
+  const res = await send(req, printer ? (p) => printer.update(p) : undefined).catch((e) => {
+    printer?.end(false);
+    throw e;
+  });
+  printer?.end(res.ok);
   if (!res.ok) throw new Error(res.error);
   return res.result as T;
 }
@@ -173,10 +180,10 @@ async function viaDaemon<T>(req: Request): Promise<T> {
 const envToken = () => process.env.OVC_TOKEN?.trim() || undefined;
 
 const fetchViaDaemon = (ovc: string, remote: string, branch: string) =>
-  viaDaemon<string>({ cmd: "fetch", ovc: resolve(ovc), remote, branch, token: envToken() });
+  viaDaemon<string>({ cmd: "fetch", ovc: resolve(ovc), remote, branch, token: envToken(), progress: true });
 
 const blobsViaDaemon = (ovc: string, remote: string, hashes: string[]) =>
-  viaDaemon<number>({ cmd: "blobs", ovc: resolve(ovc), remote, hashes, token: envToken() });
+  viaDaemon<number>({ cmd: "blobs", ovc: resolve(ovc), remote, hashes, token: envToken(), progress: true });
 
 // pull, merge and rebase download missing blobs through the daemon too
 setBlobDownloader(blobsViaDaemon);
@@ -659,6 +666,7 @@ const commands: Record<string, Command> = {
     const remoteUrl = await repo.getRemote(remoteName);
     if (!remoteUrl) throw new Error(`fatal: no remote '${remoteName}' (run 'ovc remote add <name> <url>')`);
     const branch = branchName || (await repo.currentBranch()) || "main";
+    console.error(`Fetching from ${remoteUrl} (${branch})...`);
     const target = await fetchViaDaemon(repo.ovc, remoteUrl, branch);
     const res = await repo.pullTo(target, (hashes) => blobsViaDaemon(repo.ovc, remoteUrl, hashes));
     if (res.status === "up-to-date") console.log("Already up to date.");
@@ -760,6 +768,7 @@ const commands: Record<string, Command> = {
       remote: remoteUrl,
       branch,
       token: envToken(),
+      progress: true,
     });
     if (!res.pushed) {
       console.log(res.message);
