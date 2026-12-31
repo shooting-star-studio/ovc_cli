@@ -32,12 +32,12 @@ export function NewOrgForm() {
     <form onSubmit={submit} className="form" style={{ padding: 0 }}>
       <label>
         Organization name
-        <Input name="name" required autoFocus pattern="[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,37}[a-zA-Z0-9])?" maxLength={39} placeholder="acme" />
-        <small>Lowercase letters, digits or &apos;-&apos;. It becomes the owner in repository paths, as in acme/website, and cannot change.</small>
+        <Input name="name" required autoFocus pattern="[a-zA-Z0-9](?:[a-zA-Z0-9\-]{0,37}[a-zA-Z0-9])?" maxLength={39} placeholder="ovc" />
+        <small>Lowercase letters, digits or &apos;-&apos;. It becomes the owner in repository paths, as in ovc/website, and cannot change.</small>
       </label>
       <label>
         Display name
-        <Input name="displayName" maxLength={100} placeholder="Acme Inc." />
+        <Input name="displayName" maxLength={100} placeholder="Omie Version Control" />
       </label>
       {error && <p className="err" role="alert">{error}</p>}
       <div className="row">
