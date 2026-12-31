@@ -94,8 +94,8 @@ for that case only.
   `ovc-api` (`OVC_PROXY_SECRET`, shared by ovc-api and web: the API accepts web
   sessions only with that value in `X-OVC-Proxy-Secret`) are created once and
   never rotated by upgrades; they, the PV and the PVC survive `helm uninstall`.
-- Accounts and permissions are always on. Sign-up is `open` on dev and `closed`
-  on prod (`api.signup`); with it closed, accounts are created by an admin (below).
+- Accounts and permissions are always on. Sign-up is `open` on dev and prod
+  (`api.signup`); with it closed, accounts are created by an admin (below).
 
 ## Creating an account (sign-up closed)
 
