@@ -1,15 +1,16 @@
-import { readdir, stat } from "node:fs/promises";
+import { lstat, readdir, readlink } from "node:fs/promises";
 import { join } from "node:path";
 import { sha256 } from "./hash.ts";
 import type { IsIgnored } from "./ignore.ts";
 import { childPath, compareStrings } from "./util.ts";
 
-/** `mode` is 0o100755 for executables, 0o100644 for other files, 0o040000 for trees (like git). */
+/** `mode` is 0o100755 for executables, 0o100644 for other files, 0o040000 for trees, 0o120000 for symlinks (like git). */
 export type Entry = { name: string; type: "blob" | "tree"; hash: string; size: number; mode: number };
 
 export const FILE_MODE = 0o100644;
 export const EXEC_MODE = 0o100755;
 export const TREE_MODE = 0o040000;
+export const SYMLINK_MODE = 0o120000;
 /** Collapses any permission bits to git's two file modes. */
 export const fileMode = (mode: number) => (mode & 0o111 ? EXEC_MODE : FILE_MODE);
 export type Trees = Map<string, Entry[]>;
@@ -44,11 +45,12 @@ export async function flattenTree(hash: string, load: TreeLoader): Promise<Map<s
 /**
  * One file of a working copy. `hash` is set when it's known without reading the file
  * (a mount file that was never opened, or a file whose size and mtime match the index);
- * otherwise the content is read from `path`. `mtime` is set for files on disk.
+ * otherwise the content is read from `path`, or taken from `content` for a symlink (its target,
+ * which readlink already has in hand). `mtime` is set for files on disk.
  */
-export type WorkFile = { path: string; size: number; mode: number; hash?: string; mtime?: number };
+export type WorkFile = { path: string; size: number; mode: number; hash?: string; mtime?: number; content?: Uint8Array<ArrayBuffer> };
 
-/** Lists every non-ignored regular file under `root`, keyed by repo-relative path. Unreadable dirs are skipped. */
+/** Lists every non-ignored regular file and symlink under `root`, keyed by repo-relative path. Unreadable dirs are skipped. */
 export async function listFiles(root: string, isIgnored: IsIgnored): Promise<Map<string, WorkFile>> {
   const out = new Map<string, WorkFile>();
   async function walk(dir: string, rel: string) {
@@ -58,10 +60,13 @@ export async function listFiles(root: string, isIgnored: IsIgnored): Promise<Map
       const full = join(dir, d.name);
       if (d.isDirectory()) await walk(full, relPath);
       else if (d.isFile()) {
-        const s = await stat(full);
+        const s = await lstat(full);
         out.set(relPath, { path: full, size: s.size, mode: fileMode(s.mode), mtime: s.mtimeMs });
+      } else if (d.isSymbolicLink()) {
+        const content = new TextEncoder().encode(await readlink(full));
+        out.set(relPath, { path: full, size: content.length, mode: SYMLINK_MODE, content });
       }
-      // shortcut: symlinks and special files are skipped, track them when needed
+      // shortcut: other special files (sockets, devices, fifos) are skipped, track them when needed
     }
   }
   await walk(root, "");
@@ -107,7 +112,7 @@ export async function buildTree(
     let hash = f.hash;
     if (!hash) {
       // shortcut: whole file is read into memory, stream it if huge files matter
-      const bytes = await Bun.file(f.path).bytes();
+      const bytes = f.content ?? (await Bun.file(f.path).bytes());
       hash = sha256(bytes);
       await onBlob?.(hash, bytes);
     }
