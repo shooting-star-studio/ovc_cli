@@ -272,8 +272,10 @@ function NextSteps({ api, username, filled, ready }: { api: string; username: st
         const r = n.getBoundingClientRect();
         return [r.left + r.width / 2 - o.left, r.top + r.height / 2 - o.top];
       });
-      setGeo({
-        d: `M${pts.map((p) => p.join(" ")).join(" L")}`,
+      const d = `M${pts.map((p) => p.join(" ")).join(" L")}`;
+      // same path, same geometry: keep the old object so nothing renders again
+      setGeo((old) => old.d === d ? old : {
+        d,
         stops: pts.map((p) => p[1] - pts[0][1]),
         total: pts[pts.length - 1][1] - pts[0][1],
       });
