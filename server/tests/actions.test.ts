@@ -184,7 +184,7 @@ describe.skipIf(!MONGO)("actions server", () => {
     expect(build.job.jobName).toBe("build");
 
     const list = (await api(`${repo}/api/actions`, { token: token_ })).json;
-    expect(list.runs[0]).toMatchObject({ number: 1, status: "completed", conclusion: "success", event: "push" });
+    expect(list.runs[0]).toMatchObject({ number: 1, title: "ci", status: "completed", conclusion: "success", event: "push" });
     const detail = (await api(`${repo}/api/actions/run?number=1`, { token: token_ })).json;
     expect(detail.jobs.map((j: any) => [j.name, j.conclusion])).toEqual(
       expect.arrayContaining([["test (1)", "success"], ["test (2)", "success"], ["build", "success"], ["on-failure", "skipped"]]),
