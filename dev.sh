@@ -48,11 +48,19 @@ trap 'exit 0' INT TERM
   export PORT=$API_PORT OVC_STORE=cloud OVC_SIGNUP=open OVC_PROXY_SECRET=local-dev OVC_SECRETS_KEY=local-dev-secrets-key \
     MONGO_URL='mongodb://127.0.0.1:27017/?directConnection=true' MONGO_DB=${MONGO_DB:-ovc_local} \
     S3_ENDPOINT=http://127.0.0.1:9000 S3_BUCKET=ovc-local \
-    S3_ACCESS_KEY_ID=ovclocal S3_SECRET_ACCESS_KEY=ovclocal-dev-only
+    S3_ACCESS_KEY_ID=ovclocal S3_SECRET_ACCESS_KEY=ovclocal-dev-only \
+    OVC_ACTIONS_DISPATCH_SECRET=local-dispatch
   exec bun src/index.ts
 ) &
 pids+=($!)
 wait_for API curl -sf "$API_URL/healthz"
+
+# Actions: one runner container per queued job. The image is pulled on the first job.
+(
+  cd server
+  OVC_URL=$API_URL OVC_ACTIONS_DISPATCH_SECRET=local-dispatch exec bun src/actions/dispatcher.ts
+) &
+pids+=($!)
 
 (
   cd web
@@ -66,5 +74,5 @@ echo "Web: http://localhost:$WEB_PORT    API: $API_URL    (Ctrl+C to stop)"
 echo
 
 # macOS ships bash 3.2 (no wait -n): stop everything as soon as either one exits
-while kill -0 "${pids[0]}" 2>/dev/null && kill -0 "${pids[1]}" 2>/dev/null; do sleep 1; done
+while kill -0 "${pids[0]}" 2>/dev/null && kill -0 "${pids[2]}" 2>/dev/null; do sleep 1; done
 die "a server exited; see its output above"

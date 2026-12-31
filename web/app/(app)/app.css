@@ -423,3 +423,16 @@ li:hover>.pin,.rrow:hover .pin{opacity:1}
 .prmeta{display:flex;flex-wrap:wrap;align-items:center;gap:10px;color:var(--mute)}
 .prcomment{padding:16px 20px;display:grid;gap:10px}.prcomment .who{display:flex;align-items:center;gap:10px}.prcomment .readme{margin:0;padding:0;overflow-wrap:anywhere}
 .mdpreview.readme{margin:0;padding:12px 14px;min-height:120px;border:1px solid var(--line2);border-radius:12px;overflow-wrap:anywhere}
+.app .runs{display:grid}
+.app .runs button{display:grid;grid-template-columns:96px minmax(0,1fr) minmax(0,1.4fr) auto;gap:14px;align-items:center;text-align:left;padding:0 18px;min-height:48px;border-bottom:1px solid var(--line);font-size:14px}
+.app .runs button:last-child{border-bottom:0}
+.app .runs button:hover,.app .runs button[aria-current]{background:light-dark(#e7e7eb,#141418)}
+.app .runs .chip{justify-self:start}
+.app .runs .msg{color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.app .runs .when{color:var(--dim);font-size:13px}
+.app .rundetail{display:grid;grid-template-columns:minmax(220px,300px) minmax(0,1fr);gap:14px;align-items:start}
+.app .rundetail .runs button{grid-template-columns:96px minmax(0,1fr)}
+.app .joblog{padding:8px 0}
+.app .joblog summary{padding:8px 18px;cursor:pointer;font-size:14px}
+.app .joblog pre{margin:0;padding:8px 18px;overflow-x:auto;font:500 12px/1.6 var(--font-recursive),monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+@media (max-width:800px){.app .rundetail{grid-template-columns:1fr}.app .runs button{grid-template-columns:96px minmax(0,1fr)}.app .runs .msg,.app .runs .when{display:none}}
