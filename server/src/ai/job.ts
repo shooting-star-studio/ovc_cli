@@ -17,7 +17,7 @@ const STALE_MS = 30 * 60_000;
 const MAX_PARALLEL = 2;
 
 const ORDER = { high: 0, medium: 1, low: 2 };
-const LABEL = { high: "Nghiêm trọng / High", medium: "Trung bình / Medium", low: "Nhẹ / Low" };
+const LABEL = { high: "High", medium: "Medium", low: "Low" };
 
 export function commentBody(r: Review, headSha: string, model: string): string {
   const findings = [...r.findings].sort((a, b) => ORDER[a.severity] - ORDER[b.severity]);
