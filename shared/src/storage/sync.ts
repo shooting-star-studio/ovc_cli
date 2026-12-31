@@ -1,10 +1,10 @@
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { EMPTY_HASH, isHash, sha256 } from "../core/hash.ts";
 import { ancestors } from "../core/merge.ts";
 import { treeHash, type Entry } from "../core/merkle.ts";
-import { hasObject, parentsOf, readCommit, readCompressed, readTree, writeCompressed, writeRaw } from "./objects.ts";
+import { hasObject, objPath, parentsOf, readCommit, readCompressed, readTree, writeCompressed, writeRaw } from "./objects.ts";
 import { authHeaders, httpFailure } from "../core/auth-token.ts";
 import type { Me } from "../core/remote-client.ts";
 
@@ -15,8 +15,23 @@ import type { Me } from "../core/remote-client.ts";
 export type RepoRef = string | { ovc: string };
 const ovcOf = (repo: RepoRef) => (typeof repo === "string" ? repo : repo.ovc);
 
-/** Per-call options for talking to a server. `token` overrides the saved one (the CLI passes OVC_TOKEN). */
-export type SyncOptions = { token?: string };
+/**
+ * How far a push or pull has got, for the CLI's progress line. `total` is unset while the end isn't
+ * known yet (commits and trees are found by walking history). `bytes` are stored (compressed) bytes.
+ */
+export type Progress = {
+  phase: "count" | "check" | "upload" | "commits" | "trees" | "files";
+  done: number;
+  total?: number;
+  bytes?: number;
+  totalBytes?: number;
+};
+
+/**
+ * Per-call options for talking to a server. `token` overrides the saved one (the CLI passes OVC_TOKEN).
+ * `onProgress` is called as work finishes; it must not throw.
+ */
+export type SyncOptions = { token?: string; onProgress?: (p: Progress) => void };
 
 /** Headers that authenticate a request to `url`: the given token, else the one saved for that server. */
 const headersFor = (url: string, token?: string): Record<string, string> =>
@@ -185,12 +200,22 @@ async function postBatch(
  * BATCH_PARALLEL requests at a time. Null when the server has no batch endpoint.
  * The caller checks each object against its hash.
  */
-async function fetchCompressed(remoteUrl: string, hashes: string[], token?: string) {
+async function fetchCompressed(
+  remoteUrl: string,
+  hashes: string[],
+  token?: string,
+  opts: { chunk?: number; onBatch?: (got: Map<string, Uint8Array | null>) => void } = {},
+) {
   const out = new Map<string, Uint8Array<ArrayBuffer>>();
+  const size = opts.chunk ?? BATCH_OBJECTS;
   for (let todo = hashes; todo.length; ) {
     const chunks: string[][] = [];
-    for (let i = 0; i < todo.length; i += BATCH_OBJECTS) chunks.push(todo.slice(i, i + BATCH_OBJECTS));
-    const results = await mapLimit(chunks, BATCH_PARALLEL, (c) => postBatch(remoteUrl, { hashes: c }, token));
+    for (let i = 0; i < todo.length; i += size) chunks.push(todo.slice(i, i + size));
+    const results = await mapLimit(chunks, BATCH_PARALLEL, async (c) => {
+      const got = await postBatch(remoteUrl, { hashes: c }, token);
+      if (got) opts.onBatch?.(got);
+      return got;
+    });
     for (const got of results) {
       if (!got) return null;
       for (const [h, data] of got) {
@@ -250,6 +275,7 @@ export async function push(
     opts.commit !== undefined ? opts.commit : typeof repo !== "string" && "headCommit" in repo ? await repo.headCommit() : null;
   if (!localCommit) throw new Error("No commits to push. Make a commit first.");
   const { token } = opts;
+  const report = opts.onProgress ?? (() => {});
   const api = `${remoteUrl.replace(/\/+$/, "")}/api/sync`;
 
   // 1. Where is the remote branch now?
@@ -260,28 +286,45 @@ export async function push(
 
   // 2. Ask which of our new objects the server lacks
   const hashes = await collectReachableObjects(ovc, localCommit, remoteCommit);
+  report({ phase: "count", done: hashes.size, total: hashes.size });
   const checkRes = await postJson(`${api}/check-objects`, { hashes: [...hashes] }, token);
   if (!checkRes.ok) throw httpFailure("Object negotiation failed", remoteUrl, checkRes.status, await errorOf(checkRes));
   const { missing } = (await checkRes.json()) as { missing: string[] };
+  report({ phase: "check", done: missing.length, total: hashes.size });
+  // stored sizes, for the byte count: what's uploaded is these bytes as base64
+  const sizes = await mapLimit(missing, 32, (h) => stat(objPath(ovc, h)).then((st) => st.size, () => 0));
+  const totalBytes = sizes.reduce((a, b) => a + b, 0);
+  let sent = 0;
+  let sentBytes = 0;
+  const uploadProgress = () =>
+    report({ phase: "upload", done: sent, total: missing.length, bytes: sentBytes, totalBytes });
+  uploadProgress();
 
   // 3. Upload them as base64 of the stored (compressed) bytes, in batches of ~8MB
   const limit = opts.batchBytes ?? UPLOAD_BATCH_BYTES;
   let batch: { hash: string; data: string }[] = [];
   let batchBytes = 0;
+  let batchStored = 0;
   let batches = 0;
   const flush = async () => {
     if (!batch.length) return;
     const uploadRes = await postWithRetry(`${api}/upload-objects`, { objects: batch }, token);
     if (!uploadRes.ok) throw httpFailure("Object upload failed", remoteUrl, uploadRes.status, await errorOf(uploadRes));
+    sent += batch.length;
+    sentBytes += batchStored;
     batch = [];
     batchBytes = 0;
+    batchStored = 0;
     batches++;
+    uploadProgress();
   };
   for (const hash of missing) {
-    const data = Buffer.from(await readCompressed(ovc, hash)).toString("base64");
+    const raw = await readCompressed(ovc, hash);
+    const data = Buffer.from(raw).toString("base64");
     if (batchBytes + data.length > limit) await flush();
     batch.push({ hash, data });
     batchBytes += data.length;
+    batchStored += raw.length;
   }
   await flush();
 
@@ -310,8 +353,20 @@ export async function fetchBlobs(repo: RepoRef, remoteUrl: string, hashes: strin
   const ovc = ovcOf(repo);
   const todo = await notStored(ovc, hashes); // readBlob knows the empty file
   if (!todo.length) return 0;
-  const got = await fetchCompressed(remoteUrl, todo, opts.token);
-  if (!got) return fetchBlobsOneByOne(ovc, remoteUrl, todo, opts.token);
+  const report = opts.onProgress ?? (() => {});
+  let done = 0;
+  let bytes = 0;
+  report({ phase: "files", done, total: todo.length, bytes });
+  // with progress on, ~20 smaller requests instead of one per 1000 files, so the percentage moves
+  const chunk = opts.onProgress ? Math.min(BATCH_OBJECTS, Math.max(50, Math.ceil(todo.length / 20))) : undefined;
+  const got = await fetchCompressed(remoteUrl, todo, opts.token, {
+    chunk,
+    onBatch: (batch) => {
+      for (const data of batch.values()) if (data) (done++, (bytes += data.length));
+      report({ phase: "files", done: Math.min(done, todo.length), total: todo.length, bytes });
+    },
+  });
+  if (!got) return fetchBlobsOneByOne(ovc, remoteUrl, todo, opts.token, report);
   await mapLimit(todo, 16, async (hash) => {
     const data = got.get(hash)!;
     if (sha256(inflate(data)) !== hash) throw new Error(`blob ${hash} does not match its hash`);
@@ -321,14 +376,22 @@ export async function fetchBlobs(repo: RepoRef, remoteUrl: string, hashes: strin
 }
 
 /** fetchBlobs against a server without the batch endpoint: one request per blob. */
-async function fetchBlobsOneByOne(ovc: string, remoteUrl: string, hashes: string[], token?: string) {
+async function fetchBlobsOneByOne(
+  ovc: string,
+  remoteUrl: string,
+  hashes: string[],
+  token?: string,
+  report: (p: Progress) => void = () => {},
+) {
   const base = remoteUrl.replace(/\/+$/, "");
-  for (const hash of hashes) {
+  let received = 0;
+  for (const [i, hash] of hashes.entries()) {
     const res = await get(`${base}/api/objects/${hash}`, token);
     if (!res.ok) throw httpFailure(`fetching blob ${hash} failed`, remoteUrl, res.status);
     const bytes = new Uint8Array(await res.arrayBuffer());
     if (sha256(bytes) !== hash) throw new Error(`blob ${hash} does not match its hash`);
     await writeRaw(ovc, hash, bytes);
+    report({ phase: "files", done: i + 1, total: hashes.length, bytes: (received += bytes.length) });
   }
   return hashes.length;
 }
@@ -363,10 +426,15 @@ export async function fetchHistory(repo: RepoRef, remoteUrl: string, branch = "m
   if (!commit) throw new Error(`remote has no commits on branch '${branch}'`);
   if (await hasObject(ovc, commit)) return commit; // a stored commit always has its whole history
 
-  const commits = await fetchCommitsBatched(ovc, remoteUrl, commit, token);
+  const report = opts.onProgress ?? (() => {});
+  const commits = await fetchCommitsBatched(ovc, remoteUrl, commit, token, (n) => report({ phase: "commits", done: n }));
   if (!commits) return fetchHistoryOneByOne(ovc, remoteUrl, commit, token);
-  const trees = await fetchTreesBatched(ovc, remoteUrl, [...commits.values()].map((c) => c.treeHash), token);
+  report({ phase: "commits", done: commits.size, total: commits.size });
+  const trees = await fetchTreesBatched(ovc, remoteUrl, [...commits.values()].map((c) => c.treeHash), token, (n) =>
+    report({ phase: "trees", done: n }),
+  );
   if (!trees) return fetchHistoryOneByOne(ovc, remoteUrl, commit, token);
+  report({ phase: "trees", done: trees.size, total: trees.size });
 
   // children are stored before their parent, so an interrupted fetch never leaves a tree with missing subtrees
   const storedTrees = new Set<string>();
@@ -412,7 +480,13 @@ async function storeCommits(
  * The commits behind `head` that aren't stored locally, asking the server for whole stretches of
  * history at a time. Null when the server has no batch endpoint.
  */
-async function fetchCommitsBatched(ovc: string, remoteUrl: string, head: string, token?: string) {
+async function fetchCommitsBatched(
+  ovc: string,
+  remoteUrl: string,
+  head: string,
+  token?: string,
+  onCount: (n: number) => void = () => {},
+) {
   const stop = await localHeads(ovc);
   const fetched = new Map<string, FetchedCommit>();
   for (let want = [head]; want.length; ) {
@@ -429,6 +503,7 @@ async function fetchCommitsBatched(ovc: string, remoteUrl: string, head: string,
       added++;
     }
     if (!added) throw new Error("the server sent none of the requested commits");
+    onCount(fetched.size);
     const parents = [...fetched.values()].flatMap((c) => c.parents).filter((p) => !fetched.has(p));
     want = await notStored(ovc, parents);
   }
@@ -439,7 +514,13 @@ async function fetchCommitsBatched(ovc: string, remoteUrl: string, head: string,
  * Every tree under `roots` that isn't stored locally, one directory level at a time.
  * Null when the server has no batch endpoint.
  */
-async function fetchTreesBatched(ovc: string, remoteUrl: string, roots: string[], token?: string) {
+async function fetchTreesBatched(
+  ovc: string,
+  remoteUrl: string,
+  roots: string[],
+  token?: string,
+  onCount: (n: number) => void = () => {},
+) {
   const trees = new Map<string, { compressed: Uint8Array<ArrayBuffer>; entries: Entry[] }>();
   for (let level = await notStored(ovc, roots); level.length; ) {
     const got = await fetchCompressed(remoteUrl, level, token);
@@ -454,6 +535,7 @@ async function fetchTreesBatched(ovc: string, remoteUrl: string, roots: string[]
       trees.set(h, { compressed, entries: json.entries });
       for (const e of json.entries as Entry[]) if (e.type === "tree" && !trees.has(e.hash)) children.push(e.hash);
     }
+    onCount(trees.size);
     level = (await notStored(ovc, children)).filter((h) => !trees.has(h));
   }
   return trees;
