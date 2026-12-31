@@ -413,6 +413,9 @@ export class Auth {
       this.c.members.deleteMany({ "_id.repo": repo._id }),
       this.c.secrets.deleteMany({ "_id.repo": repo._id }),
       this.c.variables.deleteMany({ "_id.repo": repo._id }),
+      this.c.pulls.deleteMany({ repo: repo._id }),
+      this.c.comments.deleteMany({ repo: repo._id }),
+      this.c.counters.deleteMany({ _id: repo._id }),
       this.c.tokens.updateMany({ "scopes.repo": id }, { $pull: { scopes: { repo: id } } }),
     ]);
     return id;

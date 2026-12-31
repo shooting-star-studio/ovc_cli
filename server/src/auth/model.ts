@@ -75,6 +75,31 @@ export type ConfigId = { repo: ObjectId; name: string };
 export type SecretDoc = { _id: ConfigId; label?: string; sealed: string; createdAt: Date; updatedAt: Date };
 export type VariableDoc = { _id: ConfigId; label?: string; value: string; createdAt: Date; updatedAt: Date };
 
+export type PullState = "open" | "closed" | "merged";
+/** A request to merge branch `head` into branch `base`. `number` counts per repository. */
+export type PullDoc = {
+  _id: ObjectId;
+  repo: ObjectId;
+  number: number;
+  title: string;
+  body: string;
+  base: string;
+  head: string;
+  state: PullState;
+  author: ObjectId;
+  createdAt: Date;
+  closedAt?: Date;
+  mergedAt?: Date;
+  mergedBy?: ObjectId;
+  mergeCommit?: string;
+  /** the commits compared when it was closed or merged */
+  baseSha?: string;
+  headSha?: string;
+};
+export type CommentDoc = { _id: ObjectId; repo: ObjectId; pull: ObjectId; author: ObjectId; body: string; createdAt: Date };
+/** Last pull request number given out in repository `_id`. */
+export type CounterDoc = { _id: ObjectId; seq: number };
+
 /** Failed logins per key (`u:<username>` or `ip:<address>`), expiring at `resetAt`. */
 export type AttemptDoc = { _id: string; count: number; resetAt: Date };
 
@@ -89,6 +114,9 @@ export const collections = (db: Db) => ({
   attempts: db.collection<AttemptDoc>("login_attempts"),
   secrets: db.collection<SecretDoc>("repo_secrets"),
   variables: db.collection<VariableDoc>("repo_variables"),
+  pulls: db.collection<PullDoc>("pull_requests"),
+  comments: db.collection<CommentDoc>("pull_comments"),
+  counters: db.collection<CounterDoc>("pull_counters"),
 });
 export type Collections = ReturnType<typeof collections>;
 
@@ -108,5 +136,10 @@ export async function ensureIndexes(db: Db) {
     c.attempts.createIndex({ resetAt: 1 }, { expireAfterSeconds: 0 }),
     c.secrets.createIndex({ "_id.repo": 1 }),
     c.variables.createIndex({ "_id.repo": 1 }),
+    c.pulls.createIndex({ repo: 1, number: 1 }, { unique: true }),
+    // one open pull request per pair of branches
+    c.pulls.createIndex({ repo: 1, base: 1, head: 1 }, { unique: true, partialFilterExpression: { state: "open" } }),
+    c.comments.createIndex({ pull: 1, createdAt: 1 }),
+    c.comments.createIndex({ repo: 1 }),
   ]);
 }

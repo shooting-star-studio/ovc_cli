@@ -1,4 +1,4 @@
-import { computeLineDiff, diffTrees, findBlobHash, traceDiffTrees } from "@ovc/shared/core/diff.ts";
+import { diffTrees, traceDiffTrees } from "@ovc/shared/core/diff.ts";
 import { isHash } from "@ovc/shared/core/hash.ts";
 import { flattenTree, type Entry, type TreeLoader } from "@ovc/shared/core/merkle.ts";
 import { inflateRawSync } from "node:zlib";
@@ -6,7 +6,9 @@ import { parentsOf, type Commit } from "@ovc/shared/storage/objects.ts";
 import { Repository } from "@ovc/shared/storage/repository.ts";
 import { childPath } from "@ovc/shared/core/util.ts";
 import { cloudConfigFromEnv, cloudProvider } from "./store/cloud.ts";
+import { fileDiffs } from "./store/diff.ts";
 import { fsProvider } from "./store/fs.ts";
+import { pullRoutes } from "./pulls.ts";
 import {
   firstParentLog,
   hasAncestor,
@@ -54,22 +56,6 @@ const guarded =
 /** Tree of the first parent (the one a diff is shown against), or null for a root commit. */
 const parentTreeOf = async (store: RepoStore, commit: Commit) =>
   commit.parents[0] ? (await readCommit(store, commit.parents[0])).treeHash : null;
-
-/** Lines of one file's diff sent at most, and of a whole changeset's diff. The rest is counted in `truncated`. */
-const MAX_DIFF_FILE_LINES = 3000;
-const MAX_DIFF_RESPONSE_LINES = 20_000;
-/** Blobs above this are not line-diffed. */
-const MAX_DIFF_BLOB_BYTES = 1024 * 1024;
-
-/** A blob's text for diffing: "" when absent, null when binary or too large to diff. */
-async function readDiffText(store: RepoStore, blobHash: string | null): Promise<string | null> {
-  if (!blobHash) return "";
-  const raw = await store.getRaw(blobHash).catch(() => null);
-  if (!raw) return "";
-  if (raw.byteLength > MAX_DIFF_BLOB_BYTES || raw.subarray(0, 8000).includes(0)) return null;
-  const text = new TextDecoder().decode(raw);
-  return text.includes("\uFFFD") ? null : text;
-}
 
 /** Branch names become ref file paths in fs mode, so only plain path segments are allowed. */
 const BRANCH_RE = /^(?!.*(?:^|\/)\.{1,2}(?:\/|$))[A-Za-z0-9._\/-]{1,200}$/;
@@ -128,40 +114,8 @@ async function diff({ store: open, url }: Ctx) {
   const hash = await resolveRev(store, rev);
   const commit = await readCommit(store, hash);
   const parentTree = await parentTreeOf(store, commit);
-  const loader = treeLoader(store);
-
-  const changes = await diffTrees(parentTree, commit.treeHash, loader);
-  // One file at a time, and the response capped: a changeset touching hundreds of files would
-  // otherwise hold every blob and every line in memory at once and OOM the pod.
-  const files = [];
-  let linesLeft = MAX_DIFF_RESPONSE_LINES;
-  for (const c of changes) {
-    const oldBlobHash = await findBlobHash(parentTree, c.path, loader);
-    const newBlobHash = await findBlobHash(commit.treeHash, c.path, loader);
-    const [oldText, newText] = [await readDiffText(store, oldBlobHash), await readDiffText(store, newBlobHash)];
-    const binary = oldText === null || newText === null;
-    const hunks = binary ? [] : computeLineDiff(oldText, newText);
-    const shown = hunks.slice(0, Math.max(0, Math.min(MAX_DIFF_FILE_LINES, linesLeft)));
-    linesLeft -= shown.length;
-    files.push({
-      path: c.path,
-      status: c.status,
-      oldBlobHash,
-      newBlobHash,
-      additions: hunks.filter((h) => h.type === "add").length,
-      deletions: hunks.filter((h) => h.type === "del").length,
-      binary,
-      truncated: hunks.length - shown.length,
-      hunks: shown,
-    });
-  }
-
-  const sum = (key: "additions" | "deletions") => files.reduce((n, f) => n + f[key], 0);
-  return Response.json({
-    commit: { hash, ...commit },
-    summary: { filesCount: files.length, additions: sum("additions"), deletions: sum("deletions") },
-    files,
-  });
+  const { files, summary } = await fileDiffs(store, parentTree, commit.treeHash);
+  return Response.json({ commit: { hash, ...commit }, summary, files });
 }
 
 async function diffSteps({ store: open, url }: Ctx) {
@@ -471,6 +425,8 @@ export function createServer(
     if (auth) {
       const res = await authRoutes(auth, req, url, who, server, provider.destroy && ((id) => provider.destroy!(id)));
       if (res) return res;
+      const pulls = await pullRoutes(auth, provider, req, url, who);
+      if (pulls) return pulls;
     }
 
     // /<owner>/<repo>/api/... or the legacy /api/... (repository "default")
