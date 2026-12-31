@@ -7,6 +7,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { ClientError, request } from "@/lib/client";
+import { failureReport, layout, plain } from "@/lib/pipeline";
+import { Markdown } from "./app/Markdown";
 import { Icon, Note } from "./app/bits";
 import { When } from "./ui";
 
@@ -20,7 +22,7 @@ type Workflow = {
   inputs: Record<string, { description?: string; default?: unknown; required?: boolean }>;
 };
 type Step = { id: string; name: string; status: string; conclusion: Conclusion };
-type Job = { id: string; name: string; status: string; conclusion: Conclusion; steps: Step[] };
+type Job = { id: string; key: string; needs?: string[]; name: string; status: string; conclusion: Conclusion; steps: Step[] };
 type Overview = { enabled: boolean; workflows: Workflow[]; runs: Run[] };
 
 const POLL_MS = 3000;
@@ -77,8 +79,7 @@ function duration(run: Run) {
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
-function StatusIcon({ run }: { run: Run }) {
-  const status = statusOf(run);
+function StatusIcon({ status }: { status: string }) {
   const mark = { success: "✓", failure: "✕", cancelled: "⊘", skipped: "⊘" }[status] ?? "";
   return <span className={`ri ${status}`} role="img" aria-label={label(status)} title={label(status)}>{mark}</span>;
 }
@@ -218,7 +219,7 @@ export function ActionsView({ base, role }: { base: string; role: string }) {
                 </div>
                 {runs.map((r) => (
                   <div key={r.number} className="run">
-                    <StatusIcon run={r} />
+                    <StatusIcon status={statusOf(r)} />
                     <button type="button" className="what" onClick={() => setOpen(r.number)}>
                       <b>{r.title || r.name}</b>
                       <span>
@@ -278,20 +279,95 @@ function RunDetail({ base, number, canWrite, act, open }: {
         )}
       </div>
       {run.error && <p className="err" role="alert">{run.error}</p>}
-      <div className="rundetail">
-        <Card>
-          <CardContent className="runs">
-            {jobs.map((j) => (
-              <button key={j.id} type="button" aria-current={j.id === job?.id || undefined} onClick={() => setJobId(j.id)}>
-                <State status={j.status} conclusion={j.conclusion} />
-                <span className="nm">{j.name}</span>
-              </button>
-            ))}
-          </CardContent>
-        </Card>
-        {job && <JobLog key={job.id} base={base} number={number} job={job} />}
+      {jobs.length > 0 && <Pipeline jobs={jobs} selected={job?.id} onSelect={setJobId} />}
+      {job && (
+        <>
+          <b>{job.name}</b>
+          <JobLog key={job.id} base={base} number={number} job={job} />
+        </>
+      )}
+      {run.status === "completed" && run.conclusion === "failure" && <FailureReport base={base} run={run} jobs={jobs} />}
+    </div>
+  );
+}
+
+const NODE_W = 220, NODE_H = 58, GAP_X = 72, GAP_Y = 18, PAD = 24;
+
+/** The jobs as connected nodes, left to right along `needs`. */
+function Pipeline({ jobs, selected, onSelect }: { jobs: Job[]; selected?: string; onSelect: (id: string) => void }) {
+  const nodes = layout(jobs);
+  const tallest = Math.max(...nodes.map((n) => n.row + 1));
+  const height = (rows: number) => rows * (NODE_H + GAP_Y) - GAP_Y;
+  // shorter columns sit in the middle of the canvas
+  const placed = nodes.map(({ job, col, row }) => ({
+    job,
+    x: PAD + col * (NODE_W + GAP_X),
+    y: PAD + (height(tallest) - height(nodes.filter((n) => n.col === col).length)) / 2 + row * (NODE_H + GAP_Y),
+  }));
+  const width = Math.max(...placed.map((n) => n.x)) + NODE_W + PAD;
+  return (
+    <div className="pipeline">
+      <div style={{ width, height: height(tallest) + PAD * 2 }}>
+        <svg width={width} height={height(tallest) + PAD * 2} aria-hidden="true">
+          {placed.flatMap((to) => placed.filter((from) => to.job.needs?.includes(from.job.key)).map((from) => {
+            const x1 = from.x + NODE_W, y1 = from.y + NODE_H / 2, x2 = to.x, y2 = to.y + NODE_H / 2;
+            const state = to.job.status === "in_progress" ? "in_progress" : from.job.conclusion ?? "";
+            return <path key={`${from.job.id}-${to.job.id}`} className={state} d={`M${x1},${y1} C${x1 + GAP_X / 2},${y1} ${x2 - GAP_X / 2},${y2} ${x2},${y2}`} />;
+          }))}
+        </svg>
+        {placed.map(({ job, x, y }) => (
+          <button
+            key={job.id}
+            type="button"
+            className={`node ${job.conclusion ?? job.status}`}
+            style={{ left: x, top: y, width: NODE_W, height: NODE_H }}
+            aria-current={job.id === selected || undefined}
+            onClick={() => onSelect(job.id)}
+          >
+            <StatusIcon status={job.conclusion ?? job.status} />
+            <span>
+              <b>{job.name}</b>
+              <small>{label(job.conclusion ?? job.status)}</small>
+            </span>
+          </button>
+        ))}
       </div>
     </div>
+  );
+}
+
+function FailureReport({ base, run, jobs }: { base: string; run: Run; jobs: Job[] }) {
+  // the run is over, so these logs no longer change and are read once
+  const load = useCallback(async () => {
+    const failed = jobs.filter((j) => j.conclusion === "failure");
+    const logs = await Promise.all(
+      failed.map(async (j) => [j.id, (await request<{ steps: Record<string, string> }>("GET", `${base}/log?number=${run.number}&job=${j.id}`)).steps] as const),
+    );
+    return failureReport(run, jobs, Object.fromEntries(logs));
+  }, [base, run, jobs]);
+  const { data, error } = usePolled(load, () => false);
+  if (!data) return error ? <Note>{error}</Note> : <Note>Writing the report…</Note>;
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([data], { type: "text/markdown" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `run-${run.number}-report.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+  return (
+    <Card className="readme">
+      <CardContent className="bd">
+        <div className="sh">
+          <span className="dim sm">Failure report</span>
+          <div className="tools">
+            <Button size="sm" onClick={() => navigator.clipboard.writeText(data)}>Copy Markdown</Button>
+            <Button size="sm" onClick={download}>Download .md</Button>
+          </div>
+        </div>
+        <Markdown source={data} />
+      </CardContent>
+    </Card>
   );
 }
 
@@ -325,5 +401,3 @@ function JobLog({ base, number, job }: { base: string; number: number; job: Job 
   );
 }
 
-/** Drops the runner's timestamps, terminal colour codes and group markers. */
-const plain = (log: string) => log.replace(/^\d{4}-\d\d-\d\dT[\d:.]+Z ?/gm, "").replace(/\u001b\[[\d;]*m/g, "").replace(/^##\[endgroup\]\n/gm, "").replace(/^##\[\w+\]/gm, "");

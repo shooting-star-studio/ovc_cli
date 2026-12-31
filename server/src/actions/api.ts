@@ -1,7 +1,7 @@
 /** `/<owner>/<repo>/api/actions...`: what the web shows and does. Access is checked before these run. */
 import { ObjectId } from "mongodb";
 import type { Actions, RunContext, RunDoc } from "./service.ts";
-import { parseWorkflow } from "./workflow.ts";
+import { parseWorkflow, needsOf } from "./workflow.ts";
 
 const RUNS_PAGE = 50;
 const MAX_LOG_BYTES = 2 * 1024 * 1024;
@@ -53,13 +53,14 @@ export async function actionsApi(actions: Actions, ctx: RunContext, req: Request
   }
   if (path === "/api/actions/run") {
     // in the order the file lists them; a broken file has no jobs
-    const order = run.error ? [] : Object.keys(parseWorkflow(run.source).jobs);
+    const defs = run.error ? {} : parseWorkflow(run.source).jobs;
+    const order = Object.keys(defs);
     const jobs = (await actions.jobs.find({ run: run._id }).sort({ _id: 1 }).toArray())
       .sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
     return Response.json({
       run: summary(run),
       jobs: jobs.map((j) => ({
-        id: j._id.toHexString(), key: j.key, name: j.name, status: j.status, conclusion: j.conclusion,
+        id: j._id.toHexString(), key: j.key, needs: needsOf(defs[j.key]!), name: j.name, status: j.status, conclusion: j.conclusion,
         startedAt: j.startedAt, finishedAt: j.finishedAt, steps: j.steps.sort((a, b) => a.number - b.number),
       })),
     });
