@@ -61,6 +61,25 @@ export class AiReviewer {
     return { provider: own.provider, model: own.model, effort: own.effort, baseUrl: own.baseUrl, apiKey };
   }
 
+  /** Reviews were just turned on: every open pull request without a review of its head gets one. */
+  async onEnabled(repo: RepoDoc): Promise<void> {
+    if (!repo.aiReview || !this.configFor(repo)) return;
+    const pulls = await this.auth.c.pulls.find({ repo: repo._id, state: "open" }).sort({ number: -1 }).limit(20).toArray();
+    for (const pull of pulls) {
+      const store = await this.provider.open(repo._id.toHexString());
+      const head = await store.getRef(pull.head);
+      if (head && !(await this.auth.c.reviews.findOne({ pull: pull._id, headSha: head, status: "done" }))) await this.start(repo, pull);
+    }
+  }
+
+  /** A push to `branch`: reviews again every open pull request that has it as its head. */
+  async onPush(repoId: string, branch: string): Promise<void> {
+    const repo = await this.auth.c.repos.findOne({ _id: new ObjectId(repoId) });
+    if (!repo?.aiReview || !this.configFor(repo)) return;
+    const pulls = await this.auth.c.pulls.find({ repo: repo._id, head: branch, state: "open" }).toArray();
+    for (const pull of pulls) await this.start(repo, pull);
+  }
+
   /** Claims the review of `pull` at its current head; false when one is already running. */
   async start(repo: RepoDoc, pull: PullDoc): Promise<boolean> {
     const config = this.configFor(repo);

@@ -129,11 +129,20 @@ for (const provider of ["openai", "anthropic", "gemini"] as const) {
     let dir: string;
     const sid: Record<string, string> = {};
     const at = "/repos/alice/demo";
+    let pushToken = "";
 
     const api = async (method: string, path: string, who = "alice", body?: unknown) => {
       const headers = { Authorization: `Session ${sid[who]}`, "Content-Type": "application/json" };
       const res = await fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
       return { status: res.status, json: (await res.json().catch(() => null)) as any };
+    };
+    const reviewed2 = async (status: string) => {
+      for (let i = 0; i < 100; i++) {
+        const r = (await api("GET", `${at}/pulls/2`)).json;
+        if (r.ai.review?.status === status) return r;
+        await Bun.sleep(50);
+      }
+      throw new Error(`no review of #2 with status ${status}`);
     };
     const reviewed = async (status: string) => {
       for (let i = 0; i < 100; i++) {
@@ -165,6 +174,7 @@ for (const provider of ["openai", "anthropic", "gemini"] as const) {
       await api("POST", "/repos", "alice", { name: "demo" });
       await api("POST", `${at}/members`, "alice", { username: "bob", role: "write" });
       const token = (await api("POST", "/tokens", "alice", { name: "cli", scopes: [{ repo: "*", perm: "write" }] })).json.token;
+      pushToken = token;
 
       dir = await mkdtemp(join(tmpdir(), "ovc-ai-"));
       const repo = await Repository.init(dir);
@@ -206,8 +216,8 @@ for (const provider of ["openai", "anthropic", "gemini"] as const) {
       expect((await api("PUT", `${at}/ovc-ai`, "alice", { model: "server" })).json).toMatchObject({ enabled: true, source: "server", model: "fake-model" });
     });
 
-    test("review reads a file, then comments as ovc-ai", async () => {
-      expect((await api("POST", `${at}/pulls/1/review`, "bob")).status).toBe(202);
+    test("turning it on reviews the open pull request: it reads a file, then comments as ovc-ai", async () => {
+      // started by the PUT above, no request needed
       const r = await reviewed("done");
       expect(r.comments).toHaveLength(1);
       expect(r.comments[0]).toMatchObject({ author: "ovc-ai", bot: true });
@@ -256,6 +266,38 @@ for (const provider of ["openai", "anthropic", "gemini"] as const) {
       }
       expect(r.ai.review.error).toContain("401");
       expect(r.comments).toHaveLength(0);
+    });
+
+    test("turning reviews on and pushing to a pull request's branch review it without a request", async () => {
+      failing = false;
+      await api("PUT", `${at}/ovc-ai`, "alice", { model: null });
+      seen.length = 0;
+      // on: the open pull request without a review of its head gets one
+      await api("PUT", `${at}/ovc-ai`, "alice", { model: "server" });
+      const first = await reviewed2("done");
+      const before = first.comments.length;
+      expect(before).toBeGreaterThan(0);
+
+      // a push to the head branch: reviewed again at the new commit
+      const repo = await Repository.find(dir);
+      await Bun.write(join(dir, "c.txt"), "three\n");
+      await repo.add(["."]);
+      await repo.commit("add c");
+      process.env.OVC_TOKEN = pushToken;
+      try {
+        await push(repo, `${base}/alice/demo`, "feature");
+      } finally {
+        delete process.env.OVC_TOKEN;
+      }
+      const head = await repo.headCommit();
+      let r: any;
+      for (let i = 0; i < 100; i++) {
+        r = (await api("GET", `${at}/pulls/2`)).json;
+        if (r.ai.review?.headSha === head && r.ai.review.status === "done") break;
+        await Bun.sleep(50);
+      }
+      expect(r.ai.review).toMatchObject({ headSha: head, status: "done" });
+      expect(r.comments.length).toBe(before + 1);
     });
 
     test("null stops reviews and forgets the repository's model", async () => {

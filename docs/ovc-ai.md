@@ -42,7 +42,7 @@ Vào repo → **Settings** → **ovc-ai** (chỉ chủ repo). Mặc định ovc-
 3. Bấm **Save and turn on reviews**. Key được mã hoá bằng `OVC_SECRETS_KEY` (server phải có biến này) và không bao giờ được trả lại. Đổi provider hoặc Base URL thì key cũ bị bỏ, phải nhập lại.
 4. Nếu server có model riêng (các biến `OVC_AI_*` ở trên), có nút **Use the server's model** để dùng nó thay vì nhập key. **Stop reviews** tắt review và xoá model, key của repo.
 
-Sau đó, tạo PR thì review tự chạy. PR có sẵn thì bấm **Review with ovc-ai** ở trang PR (cần quyền ghi).
+Sau đó review chạy tự động, không cần bấm gì: khi bật ovc-ai (các PR đang mở chưa được review), khi tạo PR mới, và mỗi lần push thêm commit vào nhánh của một PR đang mở. Nếu review lỗi, trang PR có nút **Try again** (cần quyền ghi).
 
 Base URL trỏ vào địa chỉ nội bộ (localhost, 10.x, 192.168.x, 169.254.x…) bị chặn để chủ repo không gọi được vào mạng của server. Khi chạy local với Ollama, đặt `OVC_AI_ALLOW_PRIVATE_URLS=1` (`dev.sh` đã bật sẵn).
 

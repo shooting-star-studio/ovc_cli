@@ -39,22 +39,23 @@ export function AiReviewer({ owner, repo, number, open, headSha, ai }: { owner: 
     }
   }
 
-  if (!ai.enabled || !ai.configured) return <p className="dim sm">"ovc-ai is off: an owner can choose a model in Settings → ovc-ai"</p>;
+  if (!ai.enabled || !ai.configured) return <p className="dim sm">ovc-ai is off: an owner can choose a model in Settings → ovc-ai</p>;
   return (
     <>
       <div className="reviewer">
         <Av name="ovc-ai" size={22} />
         <b>ovc-ai</b>
         <span className="dim sm" role="status">
-          {status === "running" ? "reviewing…" : status === "error" ? "failed" : !ai.review ? "not reviewed" : ai.review.headSha !== headSha ? "outdated" : "reviewed"}
+          {status === "running" ? "reviewing…" : status === "error" ? "failed" : !ai.review ? "waiting to review" : ai.review.headSha !== headSha ? "reviewing the new commits soon" : "reviewed"}
         </span>
       </div>
       {status === "error" && <p className="dim sm">{ai.review!.error}</p>}
       {error && <p className="err" role="alert">{error}</p>}
-      {open && ai.canRun && status !== "running" && (
+      {/* reviews start by themselves on each new pull request and push; the button is for a failed one */}
+      {open && ai.canRun && status === "error" && (
         <div>
           <Button size="sm" disabled={busy} onClick={start}>
-            {ai.review ? "Review again" : "Request review"}
+            Try again
           </Button>
         </div>
       )}

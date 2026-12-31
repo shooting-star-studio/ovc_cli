@@ -503,10 +503,12 @@ export function createServer(
     if (ci) {
       return actionsApi(actions!, await runContext(), req, url, path).catch((e) => badRequest((e as Error).message));
     }
-    // never awaited: a problem in Actions must not fail or slow a push
-    const onPush = actions && auth
-      ? (push: { branch: string; from: string | null; to: string }) =>
-          void runContext().then((c) => actions.onPush(c, push)).catch((e) => console.error("actions trigger failed:", e))
+    // never awaited: a problem in Actions or ovc-ai must not fail or slow a push
+    const onPush = auth
+      ? (push: { branch: string; from: string | null; to: string }) => {
+          if (actions) void runContext().then((c) => actions.onPush(c, push)).catch((e) => console.error("actions trigger failed:", e));
+          void reviewer?.onPush(storeKey, push.branch).catch((e) => console.error("ovc-ai trigger failed:", e));
+        }
       : undefined;
     return handle!({ req, url, cwd, path, store, onPush });
   }

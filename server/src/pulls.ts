@@ -307,6 +307,8 @@ export async function pullRoutes(
           await auth.c.repos.updateOne({ _id: repo._id }, { $set: { aiReview: true, ai: own } });
         }
         const updated = (await auth.c.repos.findOne({ _id: repo._id }))!;
+        // never awaited: saving the settings must not wait for, or fail with, the model
+        if (updated.aiReview && !repo.aiReview) void ai.onEnabled(updated).catch((e) => console.error("ovc-ai could not start:", e));
         return json({ ...aiSettings(updated), canManage: true });
       }
 
