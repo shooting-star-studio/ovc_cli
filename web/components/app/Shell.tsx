@@ -39,6 +39,15 @@ export function Shell({ me, repos, orgs, children }: { me: User; repos: Repo[]; 
     : path === "/organizations/new" ? ["New organization"]
     : segs[0] === "orgs" ? segs.slice(1, 3)
     : segs.slice(0, 3);
+
+  /** Where crumb `i` leads, or null when there is no page there or it is the one being shown. */
+  const crumbHref = (i: number) => {
+    const parts = segs[0] === "orgs" ? segs.slice(0, i + 2) : segs.slice(0, i + 1);
+    // under a repository only these sections have a page of their own
+    if (segs[0] === "settings" || (segs[0] !== "orgs" && i === 2 && !["history", "branches", "settings"].includes(segs[2]!))) return null;
+    const href = `/${parts.map(encodeURIComponent).join("/")}`;
+    return parts.length < segs.length ? href : null;
+  };
   const matches = repos.filter((r) => r.fullName.toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
@@ -48,12 +57,16 @@ export function Shell({ me, repos, orgs, children }: { me: User; repos: Repo[]; 
           <LogoMark />
         </Link>
         <span className="crumb">
-          {crumbs.map((c, i) => (
-            <span key={i}>
-              <span className="sep">/</span>
-              {i === crumbs.length - 1 ? <b aria-current="page">{c}</b> : c}
-            </span>
-          ))}
+          {crumbs.map((c, i) => {
+            const href = crumbHref(i);
+            const label = href ? <Link href={href}>{c}</Link> : c;
+            return (
+              <span key={i}>
+                <span className="sep">/</span>
+                {i === crumbs.length - 1 ? <b aria-current={href ? undefined : "page"}>{label}</b> : label}
+              </span>
+            );
+          })}
         </span>
         <Link className="ib allrepos" href="/repositories" aria-label="All repositories" title="All repositories (⌘K to search)" aria-current={path === "/repositories" ? "page" : undefined}>
           <GoRepo />

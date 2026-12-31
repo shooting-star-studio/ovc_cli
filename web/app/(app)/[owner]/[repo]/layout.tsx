@@ -15,8 +15,7 @@ export default async function RepoLayout({
   params: Promise<{ owner: string; repo: string }>;
 }) {
   const { owner, repo: name } = await params;
-  const [repo, orgs] = await Promise.all([api.repo(owner, name), api.orgs()]);
-  const org = orgs.find((o) => o.name === repo.owner);
+  const repo = await api.repo(owner, name);
   const list = await api.changesets(owner, name, { branch: repo.defaultBranch, limit: 500 });
   const base = `/${repo.owner}/${repo.name}`;
   return (
@@ -28,13 +27,9 @@ export default async function RepoLayout({
         <div>
           <h1>
             <span>
-              {org ? (
-                <Link className="own" href={`/orgs/${org.name}`}>
-                  {repo.owner} /
-                </Link>
-              ) : (
-                <span className="own">{repo.owner} /</span>
-              )}{" "}
+              <Link className="own" href={`/${repo.owner}`}>
+                {repo.owner} /
+              </Link>{" "}
               <Link href={base}>{repo.name}</Link>
             </span>
             <Badge>Private</Badge>
