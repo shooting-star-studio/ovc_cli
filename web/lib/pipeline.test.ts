@@ -2,11 +2,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { blocks } from "./markdown.ts";
-import { failureReport, layout } from "./pipeline.ts";
+import { connector, failureReport, groups, layout } from "./pipeline.ts";
 
 test("layout puts a job one column after the last thing it needs", () => {
   const at = layout([{ key: "a" }, { key: "a" }, { key: "b", needs: ["a"] }, { key: "c", needs: ["a", "b"] }, { key: "d" }]);
   assert.deepEqual(at.map((n) => [n.col, n.row]), [[0, 0], [0, 1], [1, 0], [2, 0], [0, 2]]);
+});
+
+test("groups boxes together only jobs with the same neighbours", () => {
+  const found = groups([{ key: "a" }, { key: "b" }, { key: "build" }, { key: "c", needs: ["a", "b", "build"] }, { key: "d", needs: ["a", "b"] }]);
+  assert.deepEqual(found.map((g) => g.jobs.map((j) => j.key)), [["a", "b"], ["build"], ["c"], ["d"]]);
+});
+
+test("connector is straight on one level and never bends past half the drop", () => {
+  assert.equal(connector(0, 10, 100, 10, 20), "M0,10 H100");
+  assert.equal(connector(0, 0, 100, 10, 20), "M0,0 H75 Q80,0 80,5 V5 Q80,10 85,10 H100");
 });
 
 test("failureReport names the failed step and keeps a log fence inside its block", () => {

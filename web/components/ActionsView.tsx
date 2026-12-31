@@ -7,7 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { ClientError, request } from "@/lib/client";
-import { failureReport, layout, plain } from "@/lib/pipeline";
+import { connector, failureReport, groups, plain } from "@/lib/pipeline";
 import { Markdown } from "./app/Markdown";
 import { Icon, Note } from "./app/bits";
 import { When } from "./ui";
@@ -22,15 +22,10 @@ type Workflow = {
   inputs: Record<string, { description?: string; default?: unknown; required?: boolean }>;
 };
 type Step = { id: string; name: string; status: string; conclusion: Conclusion };
-type Job = { id: string; key: string; needs?: string[]; name: string; status: string; conclusion: Conclusion; steps: Step[] };
+type Job = { id: string; key: string; needs?: string[]; name: string; status: string; conclusion: Conclusion; steps: Step[]; startedAt?: string | null; finishedAt?: string | null };
 type Overview = { enabled: boolean; workflows: Workflow[]; runs: Run[] };
 
 const POLL_MS = 3000;
-
-function State({ status, conclusion }: { status: string; conclusion: Conclusion }) {
-  const color = conclusion === "success" ? "g" : conclusion === "failure" ? "r" : status === "in_progress" ? "y" : "";
-  return <span className={`chip ${color}`}>{conclusion ?? status.replace("_", " ")}</span>;
-}
 
 /** Calls `load` now and every few seconds, rendering only when the answer changes; `error` holds the last failure. */
 function usePolled<T>(load: () => Promise<T>, active: (data: T) => boolean) {
@@ -74,8 +69,8 @@ const ANY = "*";
 const statusOf = (r: Run) => r.conclusion ?? r.status;
 const label = (value: string) => value.replace("_", " ");
 
-function duration(run: Run) {
-  const s = Math.max(0, Math.round((Date.parse(run.finishedAt ?? new Date().toISOString()) - Date.parse(run.createdAt)) / 1000));
+function duration(from: string, to?: string | null) {
+  const s = Math.max(0, Math.round((Date.parse(to ?? new Date().toISOString()) - Date.parse(from)) / 1000));
   return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
@@ -229,7 +224,7 @@ export function ActionsView({ base, role, run = null }: { base: string; role: st
                     <span className="branch">{r.branch}</span>
                     <span className="meta">
                       <span><Icon name="clock" /> <When iso={r.createdAt} /></span>
-                      <span>{duration(r)}</span>
+                      <span>{duration(r.createdAt, r.finishedAt)}</span>
                     </span>
                     {canWrite ? (
                       <DropdownMenu>
@@ -270,7 +265,7 @@ function RunDetail({ base, number, canWrite, act, open }: {
       <div className="sh">
         <div>
           <Button size="sm" onClick={() => open(null)}>Back to runs</Button>{" "}
-          <b>{run.name} #{run.number}</b> <State status={run.status} conclusion={run.conclusion} />
+          <b>{run.name} #{run.number}</b> <StatusIcon status={statusOf(run)} />
         </div>
         {canWrite && (
           run.status === "completed"
@@ -291,45 +286,50 @@ function RunDetail({ base, number, canWrite, act, open }: {
   );
 }
 
-const NODE_W = 220, NODE_H = 58, GAP_X = 72, GAP_Y = 18, PAD = 24;
+const NODE_W = 260, ROW_H = 44, BOX_PAD = 8, GAP_X = 96, GAP_Y = 24, PAD = 24, BEND = 28;
+/** Where lines join a box: level with its first job. */
+const PORT = BOX_PAD + ROW_H / 2;
 
-/** The jobs as connected nodes, left to right along `needs`. */
+/** The jobs as connected boxes, left to right along `needs`. */
 function Pipeline({ jobs, selected, onSelect }: { jobs: Job[]; selected?: string; onSelect: (id: string) => void }) {
-  const nodes = layout(jobs);
-  const tallest = Math.max(...nodes.map((n) => n.row + 1));
-  const height = (rows: number) => rows * (NODE_H + GAP_Y) - GAP_Y;
-  // shorter columns sit in the middle of the canvas
-  const placed = nodes.map(({ job, col, row }) => ({
-    job,
-    x: PAD + col * (NODE_W + GAP_X),
-    y: PAD + (height(tallest) - height(nodes.filter((n) => n.col === col).length)) / 2 + row * (NODE_H + GAP_Y),
-  }));
-  const width = Math.max(...placed.map((n) => n.x)) + NODE_W + PAD;
+  const bottoms: number[] = [];
+  const boxes = groups(jobs).map((g) => {
+    const y = bottoms[g.col] ?? PAD;
+    const height = g.jobs.length * ROW_H + BOX_PAD * 2;
+    bottoms[g.col] = y + height + GAP_Y;
+    return { ...g, x: PAD + g.col * (NODE_W + GAP_X), y, height, running: g.jobs.some((j) => j.status === "in_progress") };
+  });
+  const width = Math.max(...boxes.map((b) => b.x)) + NODE_W + PAD;
+  const height = Math.max(...bottoms.filter(Boolean)) - GAP_Y + PAD;
+  const edges = boxes.flatMap((to) => boxes
+    .filter((from) => to.jobs[0].needs?.some((key) => from.jobs.some((j) => j.key === key)))
+    .map((from) => ({
+      id: `${from.jobs[0].id}-${to.jobs[0].id}`,
+      d: connector(from.x + NODE_W, from.y + PORT, to.x, to.y + PORT, BEND),
+      running: from.running || to.running,
+    })));
   return (
     <div className="pipeline">
-      <div style={{ width, height: height(tallest) + PAD * 2 }}>
-        <svg width={width} height={height(tallest) + PAD * 2} aria-hidden="true">
-          {placed.flatMap((to) => placed.filter((from) => to.job.needs?.includes(from.job.key)).map((from) => {
-            const x1 = from.x + NODE_W, y1 = from.y + NODE_H / 2, x2 = to.x, y2 = to.y + NODE_H / 2;
-            const state = to.job.status === "in_progress" ? "in_progress" : from.job.conclusion ?? "";
-            return <path key={`${from.job.id}-${to.job.id}`} className={state} d={`M${x1},${y1} C${x1 + GAP_X / 2},${y1} ${x2 - GAP_X / 2},${y2} ${x2},${y2}`} />;
-          }))}
+      <div style={{ width, height }}>
+        <svg width={width} height={height} aria-hidden="true">
+          {edges.map((e) => <path key={e.id} d={e.d} />)}
+          {/* drawn last, so a moving line is not hidden under an idle one that shares its way */}
+          {edges.filter((e) => e.running).map((e) => <path key={e.id} className="flow" d={e.d} />)}
         </svg>
-        {placed.map(({ job, x, y }) => (
-          <button
-            key={job.id}
-            type="button"
-            className={`node ${job.conclusion ?? job.status}`}
-            style={{ left: x, top: y, width: NODE_W, height: NODE_H }}
-            aria-current={job.id === selected || undefined}
-            onClick={() => onSelect(job.id)}
+        {boxes.map((box) => (
+          <div
+            key={box.jobs[0].id}
+            className={`jobbox${box.running ? " running" : ""}${box.col ? " hasin" : ""}${edges.some((e) => e.id.startsWith(`${box.jobs[0].id}-`)) ? " hasout" : ""}`}
+            style={{ left: box.x, top: box.y, width: NODE_W, height: box.height }}
           >
-            <StatusIcon status={job.conclusion ?? job.status} />
-            <span>
-              <b>{job.name}</b>
-              <small>{label(job.conclusion ?? job.status)}</small>
-            </span>
-          </button>
+            {box.jobs.map((job) => (
+              <button key={job.id} type="button" title={job.name} style={{ height: ROW_H }} aria-current={job.id === selected || undefined} onClick={() => onSelect(job.id)}>
+                <StatusIcon status={job.conclusion ?? job.status} />
+                <b>{job.name}</b>
+                {job.startedAt && <small>{duration(job.startedAt, job.finishedAt)}</small>}
+              </button>
+            ))}
+          </div>
         ))}
       </div>
     </div>
@@ -389,7 +389,7 @@ function JobLog({ base, number, job }: { base: string; number: number; job: Job 
         {job.steps.map((s) => (
           <details key={s.id} open={s.conclusion === "failure" || undefined}>
             <summary>
-              <State status={s.status} conclusion={s.conclusion} /> {s.name}
+              <StatusIcon status={s.conclusion ?? s.status} /> {s.name}
             </summary>
             <pre>{plain(data?.steps[s.id] ?? "")}</pre>
           </details>

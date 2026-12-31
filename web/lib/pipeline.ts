@@ -26,6 +26,28 @@ export function layout<J extends { key: string; needs?: string[] }>(jobs: J[]) {
   });
 }
 
+/** Jobs of one column that need the same jobs and are needed by the same jobs share a box. */
+export function groups<J extends { key: string; needs?: string[] }>(jobs: J[]) {
+  const found = new Map<string, { col: number; jobs: J[] }>();
+  for (const { job, col } of layout(jobs)) {
+    const needed = jobs.filter((j) => j.needs?.includes(job.key)).map((j) => j.key);
+    const id = JSON.stringify([col, [...(job.needs ?? [])].sort(), [...new Set(needed)].sort()]);
+    const group = found.get(id) ?? { col, jobs: [] };
+    group.jobs.push(job);
+    found.set(id, group);
+  }
+  return [...found.values()];
+}
+
+/** A line that leaves to the right, turns just before its target and enters it from the left, with round corners. */
+export function connector(x1: number, y1: number, x2: number, y2: number, bend: number) {
+  const r = Math.min(bend, Math.abs(y2 - y1) / 2);
+  const down = Math.sign(y2 - y1);
+  if (!down) return `M${x1},${y1} H${x2}`;
+  const x = x2 - bend;
+  return `M${x1},${y1} H${x - r} Q${x},${y1} ${x},${y1 + down * r} V${y2 - down * r} Q${x},${y2} ${x + r},${y2} H${x2}`;
+}
+
 type ReportRun = {
   name: string; number: number; title?: string; event: string; branch: string; commit: string; actor: string; error: string | null;
 };
