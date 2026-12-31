@@ -22,10 +22,10 @@ export async function actionsApi(actions: Actions, ctx: RunContext, req: Request
         const wf = parseWorkflow(source);
         return {
           path: file, name: wf.name ?? file.split("/").pop(),
-          inputs: "workflow_dispatch" in wf.on ? (wf.on.workflow_dispatch?.inputs ?? {}) : null, error: null,
+          on: Object.keys(wf.on), inputs: wf.on.workflow_dispatch?.inputs ?? {}, error: null,
         };
       } catch (e) {
-        return { path: file, name: file.split("/").pop(), inputs: null, error: (e as Error).message };
+        return { path: file, name: file.split("/").pop(), on: [], inputs: {}, error: (e as Error).message };
       }
     });
     return Response.json({ enabled: await actions.enabled(ctx.repo), branch, workflows, runs: runs.map(summary) });

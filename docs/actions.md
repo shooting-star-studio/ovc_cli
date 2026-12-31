@@ -12,6 +12,7 @@ Workflow viết cho GitHub, đặt trong `.github/workflows/`, chạy bằng **r
 ## Dùng được
 
 - Trigger `push` (lọc `branches`, `paths`) và `workflow_dispatch` (có `inputs`).
+- Chạy tay mọi workflow từ tab Actions, kể cả workflow không khai `workflow_dispatch` (GitHub không cho).
 - `jobs`, `steps`, `needs`, `if`, `env`, `matrix`, `outputs`, `defaults`, `fail-fast`, `continue-on-error`, `timeout-minutes`.
 - `run:`, action JavaScript và composite (`uses: actions/setup-node@v4`), action trong repo (`./...`).
 - `actions/checkout`: được thay bằng bước tải file của commit. Chỉ hỗ trợ input `path`.

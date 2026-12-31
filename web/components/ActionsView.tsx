@@ -13,12 +13,25 @@ type Run = {
   number: number; name: string; event: string; branch: string; commit: string; actor: string;
   status: string; conclusion: Conclusion; error: string | null; createdAt: string;
 };
-type Workflow = { path: string; name: string; error: string | null; inputs: Record<string, { description?: string; default?: unknown; required?: boolean }> | null };
+type Workflow = {
+  path: string; name: string; on: string[]; error: string | null;
+  inputs: Record<string, { description?: string; default?: unknown; required?: boolean }>;
+};
 type Step = { id: string; name: string; status: string; conclusion: Conclusion };
 type Job = { id: string; name: string; status: string; conclusion: Conclusion; steps: Step[] };
 type Overview = { enabled: boolean; workflows: Workflow[]; runs: Run[] };
 
 const POLL_MS = 3000;
+
+const SAMPLE = `# .github/workflows/ci.yml
+name: CI
+on: push
+jobs:
+  hello:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "hello from ovc"`;
 
 function State({ status, conclusion }: { status: string; conclusion: Conclusion }) {
   const color = conclusion === "success" ? "g" : conclusion === "failure" ? "r" : status === "in_progress" ? "y" : "";
@@ -103,10 +116,18 @@ export function ActionsView({ base, role }: { base: string; role: string }) {
         <RunDetail key={open} base={base} number={open} canWrite={canWrite} act={act} open={setOpen} />
       ) : (
         <>
-          {data.enabled && canWrite && data.workflows.filter((w) => w.inputs || w.error).map((w) => (
+          {data.workflows.length === 0 && (
+            <Card>
+              <CardContent className="joblog">
+                <p className="pad">No workflows yet. Add this file to the repository and push it:</p>
+                <pre>{SAMPLE}</pre>
+              </CardContent>
+            </Card>
+          )}
+          {data.workflows.map((w) => (
             <Card key={w.path}>
               <CardContent className="pad">
-                <b>{w.name}</b> <span className="dim sm">{w.path}</span>
+                <b>{w.name}</b> <span className="dim sm">{w.path}{w.on.length > 0 && ` · on ${w.on.join(", ")}`}</span>
                 {w.error ? (
                   <p className="err">{w.error}</p>
                 ) : (
@@ -118,20 +139,20 @@ export function ActionsView({ base, role }: { base: string; role: string }) {
                       void act("dispatch", { workflow: w.path, inputs }, (run: Run) => setOpen(run.number));
                     }}
                   >
-                    {Object.entries(w.inputs!).map(([name, spec]) => (
+                    {Object.entries(w.inputs).map(([name, spec]) => (
                       <label key={name} className="grow">
                         {spec?.description ?? name}
                         <Input name={name} required={spec?.required} defaultValue={String(spec?.default ?? "")} />
                       </label>
                     ))}
-                    <Button type="submit">Run workflow</Button>
+                    <Button type="submit" disabled={!data.enabled || !canWrite}>Run workflow</Button>
                   </form>
                 )}
               </CardContent>
             </Card>
           ))}
           {data.runs.length === 0 ? (
-            data.enabled && <Note>No runs yet. Push a file in .github/workflows to start one.</Note>
+            data.enabled && data.workflows.length > 0 && <Note>No runs yet. Push, or press Run workflow.</Note>
           ) : (
             <Card>
               <CardContent className="runs">

@@ -148,14 +148,13 @@ export class Actions {
     }
   }
 
-  /** `workflow_dispatch`: run one workflow of a branch by hand. */
+  /** Run one workflow of a branch by hand. Unlike GitHub, it need not declare `workflow_dispatch`. */
   async dispatch(ctx: RunContext, path: string, branch: string, inputs: Record<string, unknown>) {
     const commit = await ctx.store.getRef(branch);
     if (!commit) throw new Error(`no such branch: ${branch}`);
     const source = (await this.workflowsAt(ctx.store, commit)).find(([p]) => p === path)?.[1];
     if (source === undefined) throw new Error(`no such workflow on ${branch}: ${path}`);
     const wf = parseWorkflow(source);
-    if (!("workflow_dispatch" in wf.on)) throw new Error("this workflow has no `workflow_dispatch` trigger");
     const declared: Record<string, any> = wf.on.workflow_dispatch?.inputs ?? {};
     const values: Record<string, unknown> = {};
     for (const [name, spec] of Object.entries(declared)) {
