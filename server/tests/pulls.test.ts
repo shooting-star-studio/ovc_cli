@@ -142,4 +142,16 @@ describe.skipIf(!MONGO)("pull requests", () => {
     expect((await api("GET", `${at}/pulls`, "eve")).status).toBe(404);
     expect((await api("POST", `${at}/pulls`, "alice", { title: "none", base: "main", head: "feature" })).status).toBe(400);
   });
+
+  test("writers assign people who have access", async () => {
+    const made = (await api("GET", `${at}/pulls?state=closed`)).json.pulls[0];
+    const path = `${at}/pulls/${made.number}`;
+    expect((await api("PUT", `${path}/assignees`, "bob", { assignees: ["bob"] })).status).toBe(403);
+    expect((await api("PUT", `${path}/assignees`, "alice", { assignees: ["eve"] })).status).toBe(400);
+    expect((await api("PUT", `${path}/assignees`, "alice", { assignees: ["bob", "alice", "bob"] })).status).toBe(200);
+    const got = (await api("GET", path)).json;
+    expect(got.assignees).toEqual(["bob", "alice"]);
+    expect(got.assignable).toEqual(["alice", "bob"]);
+    expect((await api("GET", path, "bob")).json.assignable).toEqual([]);
+  });
 });

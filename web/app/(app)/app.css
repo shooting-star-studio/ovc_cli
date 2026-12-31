@@ -506,3 +506,10 @@ li:hover>.pin,.rrow:hover .pin{opacity:1}
 .app .prside .reviewer{display:flex;align-items:center;gap:8px}
 .app .prside .faces{display:flex;flex-wrap:wrap;gap:6px}
 @media (max-width:980px){.app .prgrid{grid-template-columns:minmax(0,1fr)}}
+
+.app .prside .head{display:flex;justify-content:space-between;align-items:center}
+.app .prside .edit{padding:0;border:0;background:none;color:var(--mute);font:700 13px var(--font-nunito),sans-serif;text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.app .prside .edit:hover{color:var(--ink)}
+.app .assignpop{display:grid;gap:4px;width:220px;max-height:280px;overflow:auto}
+.app .assignpop label{display:flex;align-items:center;gap:10px;min-height:34px;font-size:14px;cursor:pointer}
+.app .assignpop input{flex:none;width:16px;height:16px;padding:0}

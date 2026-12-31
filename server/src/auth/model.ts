@@ -89,6 +89,7 @@ export type PullDoc = {
   head: string;
   state: PullState;
   author: ObjectId;
+  assignees?: ObjectId[];
   createdAt: Date;
   closedAt?: Date;
   mergedAt?: Date;

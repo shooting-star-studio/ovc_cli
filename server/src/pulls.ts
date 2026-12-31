@@ -9,7 +9,7 @@ import type { Actions } from "./actions/service.ts";
 import type { AiReviewer } from "./ai/job.ts";
 import { computeFileChanges } from "@ovc/shared/storage/changes.ts";
 import type { ChangesetV2, Commit } from "@ovc/shared/storage/objects.ts";
-import type { PullDoc, PullState } from "./auth/model.ts";
+import type { PullDoc, PullState, RepoDoc } from "./auth/model.ts";
 import { errorResponse } from "./auth/routes.ts";
 import { HttpError, type Auth, type Principal } from "./auth/service.ts";
 import { fileDiffs } from "./store/diff.ts";
@@ -17,6 +17,7 @@ import { hasAncestor, readCommit, treeLoader } from "./store/history.ts";
 import type { RepoStore, StoreProvider } from "./store/types.ts";
 
 const MAX_TITLE = 200;
+const MAX_ASSIGNEES = 10;
 const MAX_BODY = 64 * 1024;
 /** Commits listed on a pull request at most, newest first. */
 const MAX_COMMITS = 250;
@@ -140,6 +141,17 @@ async function latestReview(auth: Auth, pull: ObjectId) {
   return r ? { status: r.status, headSha: r.headSha, error: r.error ?? null } : null;
 }
 
+/** Everyone with access to `repo`, who can therefore be assigned: its members and its organization's. */
+async function assignable(auth: Auth, repo: RepoDoc) {
+  const members = await auth.c.members.find({ "_id.repo": repo._id }).toArray();
+  const org = await auth.c.orgs.findOne({ name: repo.owner });
+  const orgMembers = org ? await auth.c.orgMembers.find({ "_id.org": org._id }).toArray() : [];
+  const ids = [...members, ...orgMembers].map((m) => m._id.user);
+  const users = await auth.c.users.find({ _id: { $in: ids } }).sort({ username: 1 }).toArray();
+  const roles = await Promise.all(users.map((u) => auth.roleOf(u._id, repo)));
+  return users.filter((_, i) => roles[i]);
+}
+
 async function usernames(auth: Auth, ids: ObjectId[]) {
   const users = await auth.c.users.find({ _id: { $in: ids } }).toArray();
   const byId = new Map(users.map((u) => [u._id.toHexString(), u.username]));
@@ -173,6 +185,7 @@ async function describe(auth: Auth, docs: PullDoc[]) {
  *   GET /repos/:owner/:repo/compare?base=&head=
  *   GET|POST /repos/:owner/:repo/pulls         GET|PATCH /repos/:owner/:repo/pulls/:number
  *   POST /repos/:owner/:repo/pulls/:number/comments|merge|review
+ *   PUT /repos/:owner/:repo/pulls/:number/assignees  (PUT {assignees: [username]}: writers)
  *   GET|PUT /repos/:owner/:repo/ovc-ai            (PUT {enabled}: owners only)
  */
 export async function pullRoutes(
@@ -184,7 +197,7 @@ export async function pullRoutes(
   ai: AiReviewer,
   actions?: Actions,
 ): Promise<Response | null> {
-  const m = /^\/repos\/([^/]+)\/([^/]+)\/(compare|pulls|ovc-ai)(?:\/(\d{1,9})(?:\/(comments|merge|review))?)?$/.exec(url.pathname);
+  const m = /^\/repos\/([^/]+)\/([^/]+)\/(compare|pulls|ovc-ai)(?:\/(\d{1,9})(?:\/(comments|merge|review|assignees))?)?$/.exec(url.pathname);
   if (!m) return null;
   const [, rawOwner, rawName, kind, number, action] = m;
   const route = `${req.method} ${kind}${number ? "/:" : ""}${action ? `/${action}` : ""}`;
@@ -222,6 +235,22 @@ export async function pullRoutes(
         if (typeof b.enabled !== "boolean") throw new HttpError(400, "enabled: true or false");
         await auth.c.repos.updateOne({ _id: repo._id }, { $set: { aiReview: b.enabled } });
         return json({ ...aiSettings(b.enabled), canManage: true });
+      }
+
+      case "PUT pulls/:/assignees": {
+        const b = await input();
+        if (!canWrite) throw new HttpError(403, "write access required to assign");
+        const pull = await find();
+        const names = b.assignees;
+        if (!Array.isArray(names) || names.length > MAX_ASSIGNEES) throw new HttpError(400, `assignees: at most ${MAX_ASSIGNEES} usernames`);
+        const byName = new Map((await assignable(auth, repo)).map((u) => [u.username, u._id]));
+        const ids = [...new Set(names)].map((n) => {
+          const id = byName.get(String(n));
+          if (!id) throw new HttpError(400, `${n} has no access to this repository`);
+          return id;
+        });
+        await auth.c.pulls.updateOne({ _id: pull._id }, { $set: { assignees: ids } });
+        return json({ ok: true });
       }
 
       case "POST pulls/:/review": {
@@ -309,7 +338,7 @@ export async function pullRoutes(
         // before the comments: the job posts its comment first, so "done" never arrives without it
         const review = await latestReview(auth, pull._id);
         const comments = await auth.c.comments.find({ pull: pull._id }).sort({ createdAt: 1 }).toArray();
-        const name = await usernames(auth, comments.map((c) => c.author));
+        const name = await usernames(auth, [...comments.map((c) => c.author), ...(pull.assignees ?? [])]);
         const c = baseSha && headSha ? await compare(store, baseSha, headSha) : null;
 
         let mergeable: "clean" | "conflicts" | "empty" | "missing-branch" | null = null;
@@ -328,6 +357,8 @@ export async function pullRoutes(
           ? await actions.checks(repo._id.toHexString(), store, headSha).catch((e) => (console.error("reading checks failed:", e), null))
           : null;
         return json({
+          assignees: (pull.assignees ?? []).map(name),
+          assignable: canWrite ? (await assignable(auth, repo)).map((u) => u.username) : [],
           checks,
           pull: (await describe(auth, [pull]))[0],
           comments: comments.map((x) => ({

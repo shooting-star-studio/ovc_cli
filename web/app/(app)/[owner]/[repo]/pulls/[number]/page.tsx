@@ -7,7 +7,7 @@ import { Markdown } from "@/components/app/Markdown";
 import { Checks, checksRunning } from "@/components/PullChecks";
 import { PullDescription } from "@/components/PullDescription";
 import { PullActions } from "@/components/PullForms";
-import { AiReviewer, AutoRefresh } from "@/components/PullSide";
+import { AiReviewer, Assignees, AutoRefresh } from "@/components/PullSide";
 import { Card, CardContent } from "@/components/ui/card";
 import { When } from "@/components/ui";
 import { api } from "@/lib/api";
@@ -22,7 +22,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 export default async function PullPage({ params, searchParams }: Props) {
   const { owner, repo, number } = await params;
   const tab = (await searchParams).tab;
-  const d = await api.pull(owner, repo, number);
+  const [d, me] = await Promise.all([api.pull(owner, repo, number), api.me()]);
   const p = d.pull;
   const root = `/${owner}/${repo}`;
   const here = `${root}/pulls/${p.number}`;
@@ -36,7 +36,7 @@ export default async function PullPage({ params, searchParams }: Props) {
     ...d.changesets.map((c) => ({ at: c.commitDate, commit: c, comment: null })),
     ...d.comments.map((c) => ({ at: c.createdAt, commit: null, comment: c })),
   ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  const people = [...new Set([p.author, ...d.comments.map((c) => c.author), ...(p.mergedBy ? [p.mergedBy] : [])])];
+  const people = [...new Set([p.author, ...d.comments.map((c) => c.author), ...d.assignees, ...(p.mergedBy ? [p.mergedBy] : [])])];
   const failed = d.checks?.jobs.some((c) => c.conclusion === "failure");
 
   return (
@@ -172,6 +172,9 @@ export default async function PullPage({ params, searchParams }: Props) {
                 <AiReviewer owner={owner} repo={repo} number={p.number} open={p.state === "open"} headSha={d.headSha} ai={d.ai} />
               </section>
             )}
+            <section>
+              <Assignees owner={owner} repo={repo} number={p.number} me={me.username} assignees={d.assignees} assignable={d.assignable} />
+            </section>
             <section>
               <h3>
                 {people.length} participant{people.length === 1 ? "" : "s"}
