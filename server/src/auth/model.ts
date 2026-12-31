@@ -66,6 +66,12 @@ export type RepoDoc = {
 
 export type MemberDoc = { _id: { repo: ObjectId; user: ObjectId }; role: Role; addedAt: Date };
 
+/** Actions configuration of a repository, by upper-cased name. Field order in `_id` matters. */
+export type ConfigId = { repo: ObjectId; name: string };
+/** `sealed` is the encrypted value (see seal.ts); the plain value is never stored or returned. */
+export type SecretDoc = { _id: ConfigId; sealed: string; createdAt: Date; updatedAt: Date };
+export type VariableDoc = { _id: ConfigId; value: string; createdAt: Date; updatedAt: Date };
+
 /** Failed logins per key (`u:<username>` or `ip:<address>`), expiring at `resetAt`. */
 export type AttemptDoc = { _id: string; count: number; resetAt: Date };
 
@@ -78,6 +84,8 @@ export const collections = (db: Db) => ({
   orgs: db.collection<OrgDoc>("orgs"),
   orgMembers: db.collection<OrgMemberDoc>("org_members"),
   attempts: db.collection<AttemptDoc>("login_attempts"),
+  secrets: db.collection<SecretDoc>("repo_secrets"),
+  variables: db.collection<VariableDoc>("repo_variables"),
 });
 export type Collections = ReturnType<typeof collections>;
 
@@ -95,5 +103,7 @@ export async function ensureIndexes(db: Db) {
     c.orgs.createIndex({ name: 1 }, { unique: true }),
     c.orgMembers.createIndex({ "_id.user": 1 }),
     c.attempts.createIndex({ resetAt: 1 }, { expireAfterSeconds: 0 }),
+    c.secrets.createIndex({ "_id.repo": 1 }),
+    c.variables.createIndex({ "_id.repo": 1 }),
   ]);
 }
