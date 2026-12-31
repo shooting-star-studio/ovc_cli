@@ -116,6 +116,7 @@ kbd{font:600 11px var(--font-recursive),monospace;border:1px solid var(--line2);
 .tabs a .ct{font:500 12px var(--font-recursive),monospace;border:1px solid var(--line2);border-radius:99px;padding:0 7px}
 .tabs a.on{color:light-dark(#000000,#fff);border-color:light-dark(#000000,#fff)}
 .tabs a:hover{color:light-dark(#000000,#fff)}
+.tabs a:focus-visible{outline-offset:-3px;border-radius:8px 8px 0 0}
 .rgrid{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:22px;align-items:start}
 .tools{display:flex;gap:10px;align-items:center;margin-bottom:14px;flex-wrap:wrap}
 .br{display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:0 14px;border:1px solid var(--line2);border-radius:99px;font:600 13px var(--font-recursive),monospace;color:var(--cool)}

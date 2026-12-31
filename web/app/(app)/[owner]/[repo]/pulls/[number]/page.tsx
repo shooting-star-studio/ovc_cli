@@ -26,7 +26,7 @@ export default async function PullPage({ params, searchParams }: Props) {
   const here = `${root}/pulls/${p.number}`;
   const tabs = [
     { key: undefined, label: "Conversation", count: d.comments.length },
-    { key: "commits", label: "Changesets", count: d.changesets.length },
+    { key: "commits", label: "Commits", count: d.changesets.length },
     { key: "files", label: "Files changed", count: d.files.length },
   ];
 
