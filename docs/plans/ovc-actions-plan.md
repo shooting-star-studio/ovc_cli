@@ -4,7 +4,7 @@ Trạng thái: **giai đoạn 1 và 2 chạy được ở local** (dùng Docker,
 
 ## Mục tiêu
 
-Workflow viết cho GitHub chạy được trên ovc mà không phải sửa: đặt file trong `.github/workflows/`, `ovc push`, xem run và log trên web.
+Workflow viết cho GitHub chạy được trên ovc mà không phải sửa: đặt file trong `.ovc/workflows/`, `ovc push`, xem run và log trên web.
 
 ## Hướng làm
 

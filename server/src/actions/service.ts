@@ -10,11 +10,13 @@ import {
   condition, evaluate, expandMatrix, interpolate, matchesPush, needsOf, parseWorkflow, type Status, type Workflow,
 } from "./workflow.ts";
 
-export const WORKFLOW_DIR = ".github/workflows";
+export const WORKFLOW_DIR = ".ovc/workflows";
 /** A job whose runner has not renewed for this long is lost. */
 export const LOCK_MS = 10 * 60_000;
 
 export type RunDoc = {
+  /** First line of the commit message; runs made before it was recorded have none. */
+  title?: string;
   _id: ObjectId; repo: string; repoName: string; number: number; name: string; workflow: string; source: string;
   event: "push" | "workflow_dispatch"; branch: string; commit: string; before: string | null; actor: string;
   inputs: Record<string, unknown>; status: "in_progress" | "completed"; conclusion: Status | null;
@@ -177,6 +179,7 @@ export class Actions {
     const run: RunDoc = {
       _id: new ObjectId(), repo: ctx.repo, repoName: ctx.repoName, number: counter!.counter,
       name: wf?.name ?? path.split("/").pop()!, workflow: path, source, event, branch, commit, before,
+      title: (await readCommit(ctx.store, commit)).message.split("\n")[0]!,
       actor: ctx.actor, inputs, status: error ? "completed" : "in_progress", conclusion: error ? "failure" : null,
       error, createdAt: new Date(), finishedAt: error ? new Date() : null,
     };

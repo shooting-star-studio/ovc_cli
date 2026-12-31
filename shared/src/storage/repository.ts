@@ -78,7 +78,7 @@ export class Repository {
 
   static async init(root: string, ovc?: string): Promise<Repository> {
     const repo = new Repository(root, ovc);
-    if (await exists(repo.ovc)) throw new Error(`repository already exists at ${repo.ovc}`);
+    if (await exists(join(repo.ovc, "HEAD"))) throw new Error(`repository already exists at ${repo.ovc}`);
     await mkdir(join(repo.ovc, "objects"), { recursive: true });
     await mkdir(join(repo.ovc, "refs", "heads"), { recursive: true });
     await repo.writeHead("ref: refs/heads/main");

@@ -3,14 +3,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { ClientError, request } from "@/lib/client";
-import { Note } from "./app/bits";
+import { Icon, Note } from "./app/bits";
 import { When } from "./ui";
 
 type Conclusion = "success" | "failure" | "cancelled" | "skipped" | null;
 type Run = {
-  number: number; name: string; event: string; branch: string; commit: string; actor: string;
+  number: number; name: string; title?: string; workflow: string; finishedAt: string | null; event: string; branch: string; commit: string; actor: string;
   status: string; conclusion: Conclusion; error: string | null; createdAt: string;
 };
 type Workflow = {
@@ -22,16 +24,6 @@ type Job = { id: string; name: string; status: string; conclusion: Conclusion; s
 type Overview = { enabled: boolean; workflows: Workflow[]; runs: Run[] };
 
 const POLL_MS = 3000;
-
-const SAMPLE = `# .github/workflows/ci.yml
-name: CI
-on: push
-jobs:
-  hello:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: echo "hello from ovc"`;
 
 function State({ status, conclusion }: { status: string; conclusion: Conclusion }) {
   const color = conclusion === "success" ? "g" : conclusion === "failure" ? "r" : status === "in_progress" ? "y" : "";
@@ -74,12 +66,47 @@ function usePolled<T>(load: () => Promise<T>, active: (data: T) => boolean) {
   return { data, error, reload: useCallback(() => setRound((n) => n + 1), []) };
 }
 
+// Radix refuses an empty value, and no branch, event or person can be called "*"
+const ANY = "*";
+
+const statusOf = (r: Run) => r.conclusion ?? r.status;
+const label = (value: string) => value.replace("_", " ");
+
+function duration(run: Run) {
+  const s = Math.max(0, Math.round((Date.parse(run.finishedAt ?? new Date().toISOString()) - Date.parse(run.createdAt)) / 1000));
+  return s < 60 ? `${s}s` : s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
+}
+
+function StatusIcon({ run }: { run: Run }) {
+  const status = statusOf(run);
+  const mark = { success: "✓", failure: "✕", cancelled: "⊘", skipped: "⊘" }[status] ?? "";
+  return <span className={`ri ${status}`} role="img" aria-label={label(status)} title={label(status)}>{mark}</span>;
+}
+
+function Filter({ name, value, options, onChange }: {
+  name: string; value: string; options: [string, string][]; onChange: (value: string) => void;
+}) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger className="sel" aria-label={name} />
+      <SelectContent>
+        <SelectItem value={ANY}>{name}</SelectItem>
+        {options.map(([v, text]) => <SelectItem key={v} value={v}>{text}</SelectItem>)}
+      </SelectContent>
+    </Select>
+  );
+}
+
+const ALL = { workflow: ANY, event: ANY, status: ANY, branch: ANY, actor: ANY };
+
 export function ActionsView({ base, role }: { base: string; role: string }) {
   const [open, setOpen] = useState<number | null>(null);
   const load = useCallback(() => request<Overview>("GET", base), [base]);
   // a push can start a run at any time, so the list keeps polling
   const { data, error, reload } = usePolled(load, () => true);
   const [actionError, setActionError] = useState("");
+  const [filter, setFilter] = useState(ALL);
+  const [query, setQuery] = useState("");
   const canWrite = role !== "read";
 
   async function act(path: string, body: unknown, then?: (result: any) => void) {
@@ -94,86 +121,135 @@ export function ActionsView({ base, role }: { base: string; role: string }) {
   }
 
   if (!data) return error ? <Note>{error}</Note> : <Note>Loading…</Note>;
+
+  const selected = data.workflows.find((w) => w.path === filter.workflow);
+  const pick = (workflow: string) => {
+    setOpen(null);
+    setFilter({ ...filter, workflow });
+  };
+  const options = (of: (r: Run) => string): [string, string][] => [...new Set(data.runs.map(of))].map((v) => [v, label(v)]);
+  const needle = query.trim().toLowerCase();
+  // shortcut: filters the latest runs the API sends (50); move them to the server when older runs must be found
+  const runs = data.runs.filter((r) =>
+    (filter.workflow === ANY || r.workflow === filter.workflow) &&
+    (filter.event === ANY || r.event === filter.event) &&
+    (filter.status === ANY || statusOf(r) === filter.status) &&
+    (filter.branch === ANY || r.branch === filter.branch) &&
+    (filter.actor === ANY || r.actor === filter.actor) &&
+    `${r.title ?? ""} ${r.name} #${r.number} ${r.branch} ${r.actor} ${r.commit}`.toLowerCase().includes(needle),
+  );
+  const filters = (key: keyof typeof ALL) => (value: string) => setFilter({ ...filter, [key]: value });
+
   return (
-    <div className="stack-y">
-      {(actionError || error) && <p className="err" role="alert">{actionError || error}</p>}
-      {!data.enabled && (
-        <Card>
-          <CardContent className="pad">
-            <p>Actions is off for this repository. Turning it on lets the workflows in <code>.github/workflows</code> run code on the server&apos;s runners.</p>
-            {role === "owner" ? (
-              <Button variant="fill" onClick={() => act("enable", { enabled: true })}>Enable Actions</Button>
-            ) : (
-              <p className="dim">Only an owner can turn it on.</p>
-            )}
-          </CardContent>
-        </Card>
-      )}
-      {data.enabled && role === "owner" && open === null && (
-        <div className="sh">
-          <span className="dim sm">Workflows run on every push. Secrets and variables are under Settings.</span>
-          <Button size="sm" onClick={() => confirm("Turn Actions off for this repository?") && act("enable", { enabled: false })}>
-            Turn off
-          </Button>
-        </div>
-      )}
-      {open !== null ? (
-        <RunDetail key={open} base={base} number={open} canWrite={canWrite} act={act} open={setOpen} />
-      ) : (
-        <>
-          {data.workflows.length === 0 && (
-            <Card>
-              <CardContent className="joblog">
-                <p className="pad">No workflows yet. Add this file to the repository and push it:</p>
-                <pre>{SAMPLE}</pre>
-              </CardContent>
-            </Card>
-          )}
-          {data.workflows.map((w) => (
-            <Card key={w.path}>
-              <CardContent className="pad">
-                <b>{w.name}</b> <span className="dim sm">{w.path}{w.on.length > 0 && ` · on ${w.on.join(", ")}`}</span>
-                {w.error ? (
-                  <p className="err">{w.error}</p>
-                ) : (
-                  <form
-                    className="newtok"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      const inputs = Object.fromEntries(new FormData(e.currentTarget));
-                      void act("dispatch", { workflow: w.path, inputs }, (run: Run) => setOpen(run.number));
-                    }}
-                  >
-                    {Object.entries(w.inputs).map(([name, spec]) => (
-                      <label key={name} className="grow">
-                        {spec?.description ?? name}
-                        <Input name={name} required={spec?.required} defaultValue={String(spec?.default ?? "")} />
-                      </label>
-                    ))}
-                    <Button type="submit" disabled={!data.enabled || !canWrite}>Run workflow</Button>
-                  </form>
+    <div className="settings actions">
+      <nav className="sidenav" aria-label="Workflows">
+        <button type="button" aria-current={filter.workflow === ANY || undefined} onClick={() => pick(ANY)}>All workflows</button>
+        {data.workflows.length > 0 && <span className="grp">Workflows</span>}
+        {data.workflows.map((w) => (
+          <button key={w.path} type="button" title={w.path} aria-current={filter.workflow === w.path || undefined} onClick={() => pick(w.path)}>
+            {w.name}
+          </button>
+        ))}
+        {data.enabled && role === "owner" && (
+          <>
+            <span className="grp">Management</span>
+            <button type="button" onClick={() => confirm("Turn Actions off for this repository?") && act("enable", { enabled: false })}>
+              Turn off Actions
+            </button>
+          </>
+        )}
+      </nav>
+      <div className="stack-y">
+        {(actionError || error) && <p className="err" role="alert">{actionError || error}</p>}
+        {open !== null ? (
+          <RunDetail key={open} base={base} number={open} canWrite={canWrite} act={act} open={setOpen} />
+        ) : (
+          <>
+            <div className="sh">
+              <div>
+                <h2>{selected?.name ?? "All workflows"}</h2>
+                <span className="dim sm">{selected ? selected.path : "Showing runs from all workflows"}</span>
+              </div>
+              <div className="tools">
+                <Input className="field" type="search" aria-label="Search runs" placeholder="Search runs" value={query} onChange={(e) => setQuery(e.target.value)} />
+                {!data.enabled && role === "owner" && (
+                  <Button size="sm" variant="fill" onClick={() => act("enable", { enabled: true })}>Enable Actions</Button>
                 )}
-              </CardContent>
-            </Card>
-          ))}
-          {data.runs.length === 0 ? (
-            data.enabled && data.workflows.length > 0 && <Note>No runs yet. Push, or press Run workflow.</Note>
-          ) : (
+              </div>
+            </div>
+            {!data.enabled && (
+              <p className="dim sm">
+                Actions is off. Enabling it lets the workflows in <code>.ovc/workflows</code> run code on the server&apos;s runners.
+                {role !== "owner" && " Only an owner can turn it on."}
+              </p>
+            )}
+            {selected && (selected.error ? (
+              <p className="err">{selected.error}</p>
+            ) : data.enabled && canWrite && (
+              <form
+                key={selected.path}
+                className="newtok"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const inputs = Object.fromEntries(new FormData(e.currentTarget));
+                  void act("dispatch", { workflow: selected.path, inputs }, (run: Run) => setOpen(run.number));
+                }}
+              >
+                {Object.entries(selected.inputs).map(([name, spec]) => (
+                  <label key={name} className="grow">
+                    {spec?.description ?? name}
+                    <Input name={name} required={spec?.required} defaultValue={String(spec?.default ?? "")} />
+                  </label>
+                ))}
+                <Button type="submit" size="sm">Run workflow</Button>
+              </form>
+            ))}
             <Card>
               <CardContent className="runs">
-                {data.runs.map((r) => (
-                  <button key={r.number} type="button" onClick={() => setOpen(r.number)}>
-                    <State status={r.status} conclusion={r.conclusion} />
-                    <span className="nm">{r.name} <span className="dim">#{r.number}</span></span>
-                    <span className="msg">{r.event} · {r.branch} · {r.commit.slice(0, 7)} · {r.actor}</span>
-                    <span className="when"><When iso={r.createdAt} /></span>
-                  </button>
+                <div className="runbar">
+                  <b>{runs.length} workflow run{runs.length === 1 ? "" : "s"}</b>
+                  <div className="tools">
+                    <Filter name="Workflow" value={filter.workflow} onChange={filters("workflow")} options={data.workflows.map((w) => [w.path, w.name])} />
+                    <Filter name="Event" value={filter.event} onChange={filters("event")} options={options((r) => r.event)} />
+                    <Filter name="Status" value={filter.status} onChange={filters("status")} options={options(statusOf)} />
+                    <Filter name="Branch" value={filter.branch} onChange={filters("branch")} options={options((r) => r.branch)} />
+                    <Filter name="Actor" value={filter.actor} onChange={filters("actor")} options={options((r) => r.actor)} />
+                  </div>
+                </div>
+                {runs.map((r) => (
+                  <div key={r.number} className="run">
+                    <StatusIcon run={r} />
+                    <button type="button" className="what" onClick={() => setOpen(r.number)}>
+                      <b>{r.title || r.name}</b>
+                      <span>
+                        {r.name} #{r.number}: {r.event === "push" ? `Commit ${r.commit.slice(0, 7)} pushed by ${r.actor}` : `Run manually by ${r.actor}`}
+                      </span>
+                    </button>
+                    <span className="branch">{r.branch}</span>
+                    <span className="meta">
+                      <span><Icon name="clock" /> <When iso={r.createdAt} /></span>
+                      <span>{duration(r)}</span>
+                    </span>
+                    {canWrite ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger className="more" aria-label={`Actions for run #${r.number}`}>•••</DropdownMenuTrigger>
+                        <DropdownMenuContent className="dd runmenu">
+                          {r.status === "completed" ? (
+                            <DropdownMenuItem onSelect={() => act("rerun", { number: r.number })}>Re-run</DropdownMenuItem>
+                          ) : (
+                            <DropdownMenuItem onSelect={() => act("cancel", { number: r.number })}>Cancel</DropdownMenuItem>
+                          )}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : <span />}
+                  </div>
                 ))}
+                {runs.length === 0 && <p className="dim pad">{data.runs.length ? "No runs match." : "No runs yet."}</p>}
               </CardContent>
             </Card>
-          )}
-        </>
-      )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -192,7 +268,7 @@ function RunDetail({ base, number, canWrite, act, open }: {
     <div className="stack-y">
       <div className="sh">
         <div>
-          <Button size="sm" onClick={() => open(null)}>All runs</Button>{" "}
+          <Button size="sm" onClick={() => open(null)}>Back to runs</Button>{" "}
           <b>{run.name} #{run.number}</b> <State status={run.status} conclusion={run.conclusion} />
         </div>
         {canWrite && (

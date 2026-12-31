@@ -1,12 +1,12 @@
 # ovc Actions (chạy ở máy local)
 
-Workflow viết cho GitHub, đặt trong `.github/workflows/`, chạy bằng **runner chính thức của GitHub** mỗi khi `ovc push`.
+Workflow viết cho GitHub, đặt trong `.ovc/workflows/`, chạy bằng **runner chính thức của GitHub** mỗi khi `ovc push`.
 
 ## Chạy thử
 
 1. `./dev.sh` (cần Docker). Script bật API, dispatcher và web.
 2. Tạo repo trên web, mở tab **Actions**, bấm **Enable Actions** (chỉ owner bấm được).
-3. Thêm `.github/workflows/ci.yml` vào repo, commit rồi `ovc push`.
+3. Thêm `.ovc/workflows/ci.yml` vào repo, commit rồi `ovc push`. Trong `.ovc/` chỉ có thư mục `workflows/` được commit, còn lại là dữ liệu của ovc. CLI `ovc` phải là bản có thay đổi này (bản cũ bỏ qua cả `.ovc/`); daemon đang chạy cần khởi động lại.
 4. Xem run và log ở tab Actions.
 
 ## Dùng được
