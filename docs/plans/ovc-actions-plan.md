@@ -1,140 +1,151 @@
-# Plan: ovc Actions (CI chạy như GitHub Actions)
+# Plan: ovc Actions (giống GitHub Actions)
 
-Trạng thái: **chưa bắt đầu** · Viết ngày: 2026-12-31
+Trạng thái: **chưa bắt đầu** · Viết lại ngày: 2026-12-31
 
 ## Mục tiêu
 
-Người dùng đặt file `.ovc-ci/workflows/*.yml` (cú pháp GitHub Actions) vào repo, chạy `ovc push`, và xem job chạy cùng log trên web.
+Workflow viết cho GitHub chạy được trên ovc mà không phải sửa: đặt file trong `.github/workflows/`, `ovc push`, xem run và log trên web.
 
-## Phạm vi
+## Hướng làm
 
-- **Làm:** trigger `push`, `workflow_dispatch`, `schedule`; `jobs`, `steps`, `needs`, `if`, `env`, `matrix`, `outputs`, `concurrency`; `uses:` và `run:`; secrets và variables; log, hủy, chạy lại; artifacts và cache.
-- **Chưa làm:** trigger `release` và `pull_request` (ovc chưa có tag, release, pull request; mỗi cái cần plan riêng), environments có duyệt tay, reusable workflow (`workflow_call`), runner do người dùng tự cài.
-
-## Cách làm
-
-Dùng runner của Gitea ([gitea/runner](https://gitea.com/gitea/runner), trước đây gọi là act_runner). ovc-api đóng vai server Gitea: nói đúng giao thức `runner.v1.RunnerService` dưới đường dẫn `/api/actions`.
+Dùng **runner chính thức của GitHub** ([actions/runner](https://github.com/actions/runner), MIT). ovc-api đóng vai GitHub: nói đúng giao thức mà runner mong đợi. Mỗi job chạy trong một pod riêng, runner trong pod chỉ nhận một job rồi thoát.
 
 ```
-ovc push -> ovc-api (tạo run, job) <- gitea-runner (hỏi job, gửi log) -> pod chạy job
-                    |
-                    +-> MongoDB (run, job, log) -> web
+ovc push -> ovc-api (run, job, log, MongoDB) -> web
+                |  ^
+  job đang chờ  |  |  nhận job, gửi log (runner gọi ra)
+                v  |
+            dispatcher -> Kubernetes API -> pod (actions/runner, một job)
 ```
 
-Ba điểm thay đổi so với bản thảo luận trước:
+So với bản plan trước (dùng `gitea-runner`): hành vi của step, biểu thức trong job, action và workflow command đúng như GitHub vì là cùng một chương trình. Đổi lại, giao thức của GitHub không có tài liệu công khai và có thể đổi theo phiên bản runner.
 
-1. **`actions/checkout`:** server đổi `uses: actions/checkout@*` thành action checkout của ovc (URL đầy đủ) ngay trong YAML trước khi giao cho runner. Không dùng `DEFAULT_ACTIONS_URL`, vì nó đổi nguồn của mọi action, kể cả `actions/setup-node`.
-2. **Chạy job bằng chế độ Kubernetes của runner** (mỗi job là một pod, không cần Docker daemon hay `--privileged`). Đổi lại không chạy được Docker action và bước `docker://`.
-3. **Artifacts và cache** do cache server của runner phục vụ, theo README của runner. ovc có thể không phải tự viết API này.
+Tận dụng:
+
+- [runner.server](https://github.com/ChristopherHX/runner.server) (MIT): bản giả lập không chính thức, dùng làm tham chiếu giao thức.
+- `@actions/workflow-parser` và `@actions/expressions` (GitHub phát hành, TypeScript): đọc workflow và tính `${{ }}` ở server.
+- `actions/runner-container-hooks`: chạy job container và service container bằng pod.
+
+## Những chỗ không thể giống tuyệt đối
+
+| Chỗ | Lý do | Cách xử lý |
+|---|---|---|
+| Lệnh `git` trong job | Repo ovc không phải git | `actions/checkout` đổi sang checkout của ovc. Muốn `git` chạy được thì server phải xuất repo dạng git (quyết định D1) |
+| `pull_request`, `release`, tag | ovc chưa có các tính năng này | Mỗi cái cần plan riêng, làm trước giai đoạn 7 |
+| `gh`, `actions/github-script` | Cần REST/GraphQL API của GitHub | Chỉ làm một phần API, ghi rõ phần hỗ trợ |
+| `docker build`, `docker run` | Pod thường không có Docker | Cần máy riêng cho runner (quyết định D2) |
+| Runner `windows-latest`, `macos-latest` | VPS chỉ có Linux | Không hỗ trợ cho đến khi có máy tương ứng |
+| Image `ubuntu-latest` | Image của GitHub là VM cài sẵn rất nhiều tool | Image của ovc ít tool hơn, ghi rõ danh sách |
 
 ## Ràng buộc
 
-- Server viết bằng TypeScript trên Bun. Parse YAML bằng `Bun.YAML`.
-- Actions chỉ bật khi server chạy `OVC_STORE=cloud` (có tài khoản và quyền).
+- Server viết bằng TypeScript trên Bun.
+- Actions chỉ bật khi `OVC_STORE=cloud`, và admin bật cho từng repo.
 - Lỗi ở phần Actions không được làm `ovc push` thất bại.
-- Repo phải được admin bật Actions thì workflow mới chạy.
+- Ghim phiên bản runner, tắt tự cập nhật.
+- Deploy theo đường hiện có: Helm chart `ovc-server`, `deploy.yml`, dev trước. Công tắc `actions.enabled` mặc định tắt.
 
 ---
 
-## Giai đoạn 0: Thử giao thức (Trung bình)
+## Giai đoạn 0: Thử giao thức
 
-Mục tiêu: chứng minh runner thật nói chuyện được với code Bun trước khi viết phần còn lại.
-Phụ thuộc: không.
+Mục tiêu: chứng minh runner chính thức chạy được một job do server Bun giao.
 
-| ID | Subtask | Xong khi |
+| ID | Việc | Xong khi |
 |---|---|---|
-| 0.1 | Sinh code TypeScript từ [actions-proto-def](https://gitea.com/gitea/actions-proto-def) vào `server/src/actions/proto/`; ghi lại tên header uuid và token lấy từ mã nguồn | Code sinh ra build được; tên header được ghi trong plan này |
-| 0.2 | Server giả trả lời `Register`, `Declare`, `FetchTask`, `UpdateTask`, `UpdateLog`; chạy `gitea-runner` ở máy local | Runner đăng ký được, nhận một job `echo` viết cứng, log về đến server |
-| 0.3 | Kiểm tra: mã hóa trên dây (protobuf hay JSON), một Task chứa một job hay nhiều, ai tính `if` và `needs` | Ba câu trả lời được ghi vào mục "Chưa biết" bên dưới |
-| 0.4 | Thử chế độ Kubernetes trên VPS, kiểm tra phiên bản k8s (cần từ 1.30) và runner pod có cần quyền đặc biệt không | Một job chạy trong pod riêng, hoặc có quyết định đổi sang cách chạy khác |
+| 0.1 | Chạy runner.server ở local, nối `actions/runner`, ghi lại toàn bộ request và response | Có tài liệu `docs/actions-protocol.md` |
+| 0.2 | Server Bun giả: đăng ký runner, mở session, giao một job viết cứng, nhận log và kết quả | Job `run: echo` và `uses: actions/setup-node@v4` chạy xanh |
+| 0.3 | Thử `upload-artifact@v4` và `cache@v4` trỏ về server giả (v4 có thể từ chối server không phải github.com) | Biết phải làm API nào, hoặc phải thay action |
+| 0.4 | Chạy runner trong một pod trên VPS | Một job chạy trong pod rồi pod bị xóa |
 
-**Cổng:** nếu 0.2 hoặc 0.4 không đạt, dừng lại và xem lại cách làm.
+**Cổng:** 0.2 không đạt thì dừng, quay về phương án `gitea-runner`.
 
-## Giai đoạn 1: Runner kết nối ovc-api (Trung bình)
+## Giai đoạn 1: Server lõi
 
 Phụ thuộc: giai đoạn 0.
 
-| ID | Subtask | File chính | Xong khi |
+| ID | Việc | File chính | Xong khi |
 |---|---|---|---|
-| 1.1 | Collection và index: `runners`, `runs`, `jobs`, `job_logs` | `server/src/actions/model.ts` | Index được tạo lúc khởi động |
-| 1.2 | Token đăng ký (admin tạo), `Register`, `Declare`, xác thực runner; lưu token dạng hash | `server/src/actions/runner.ts`, `server/src/admin.ts` | Token sai bị từ chối; runner hiện trong DB |
-| 1.3 | `FetchTask`: giao mỗi job cho đúng một runner (cập nhật nguyên tử) | `server/src/actions/runner.ts` | Test hai runner hỏi cùng lúc: chỉ một runner nhận |
-| 1.4 | `UpdateTask`, `UpdateLog` (ghi nối tiếp theo `index`, gửi lại không bị trùng), lưu `outputs` | như trên | Test gửi lại cùng một lô log không nhân đôi dòng |
-| 1.5 | Gắn `/api/actions/*` vào `dispatch` | `server/src/index.ts` | Các route repo hiện có vẫn qua hết test |
+| 1.1 | Collection và index: `runners`, `runs`, `jobs`, `job_logs` | `server/src/actions/model.ts` | Index tạo lúc khởi động |
+| 1.2 | Đăng ký runner dùng một lần, session, token | `server/src/actions/runner.ts` | Token sai bị từ chối |
+| 1.3 | Giao mỗi job cho đúng một runner (cập nhật nguyên tử) | `server/src/actions/queue.ts` | Hai runner hỏi cùng lúc, chỉ một nhận |
+| 1.4 | Nhận trạng thái step, log, `outputs`; gia hạn khóa job | `server/src/actions/results.ts` | Gửi lại không nhân đôi log |
 
-## Giai đoạn 2: Push, chạy, xem trên web (Cao)
+## Giai đoạn 2: Push, chạy, xem
 
-Đây là bản dùng được đầu tiên. Phụ thuộc: giai đoạn 1.
+Bản dùng được đầu tiên. Phụ thuộc: giai đoạn 1.
 
-| ID | Subtask | File chính | Xong khi |
+| ID | Việc | File chính | Xong khi |
 |---|---|---|---|
-| 2.1 | Parse workflow và kiểm tra lỗi (vòng lặp `needs`, thiếu `runs-on`) | `server/src/actions/workflow.ts` | Test với YAML đúng và sai; lỗi hiện thành một run thất bại kèm lý do |
-| 2.2 | Lọc `on.push`: `branches`, `branches-ignore`, `paths`, `paths-ignore`, dùng `fileChanges` của changeset | `server/src/actions/trigger.ts` | Bảng test cho từng bộ lọc |
-| 2.3 | Gọi trigger sau `recordPush`, đọc workflow từ tree của commit mới | `server/src/index.ts` (`updateRef`) | Push trả về ngay; trigger ném lỗi thì push vẫn thành công |
-| 2.4 | Tách matrix thành job, sắp thứ tự theo `needs`, tính trạng thái run | `server/src/actions/scheduler.ts` | Test đồ thị `test (matrix) -> build -> deploy`, gồm trường hợp job trước thất bại |
-| 2.5 | Tính biểu thức `${{ }}` ở phần server cần (theo kết quả 0.3), dựng context `github.*`, `env`, `matrix`, `needs` | `server/src/actions/expr.ts` | Bảng test biểu thức |
-| 2.6 | Job token: chỉ đọc, chỉ một repo, hết hạn khi job xong | `server/src/auth/service.ts` | Test token không đọc được repo khác và không push được |
-| 2.7 | Action checkout của ovc (tải code bằng job token) và bước đổi `actions/checkout` trong YAML | repo action riêng, `server/src/actions/workflow.ts` | Job đọc đúng file ở đúng commit |
-| 2.8 | API đọc run, job, log; bật/tắt Actions cho repo; `workflow_dispatch`; xóa repo thì xóa luôn run | `server/src/actions/routes.ts`, `server/src/auth/routes.ts` | Người không có quyền đọc repo nhận 403/404 |
-| 2.9 | Web: tab Actions, danh sách run, đồ thị job, log (tự tải lại định kỳ), nút "Run workflow" | `web/app/(app)/[owner]/[repo]/actions/` | Theo bố cục demo `.archify/sequence-ovc-actions-*/actions-demo.html` |
-| 2.10 | Helm: runner trong namespace riêng, RBAC tối thiểu, NetworkPolicy chỉ cho pod job ra ovc-api và internet; ingress chặn `/api/actions` từ ngoài | `deploy/helm/ovc-server/` | Từ trong pod job không kết nối được MongoDB, MinIO và API của cluster |
+| 2.1 | Đọc workflow bằng `@actions/workflow-parser` | `server/src/actions/workflow.ts` | YAML sai tạo run thất bại kèm lý do |
+| 2.2 | Trigger `push` (lọc `branches`, `paths`) và `workflow_dispatch` | `server/src/actions/trigger.ts`, `server/src/index.ts` (`updateRef`) | Trigger lỗi thì push vẫn thành công |
+| 2.3 | `needs`, `matrix`, `if`, `outputs` | `server/src/actions/scheduler.ts` | Đồ thị `test (matrix) -> build -> deploy` chạy đúng, kể cả khi job trước lỗi |
+| 2.4 | Dispatcher: thấy job chờ thì tạo pod, xong thì xóa | `server/src/actions/dispatcher.ts` | Chạy riêng, không chung process mở ra internet |
+| 2.5 | Checkout của ovc bằng job token chỉ đọc, một repo | action riêng | Job đọc đúng file ở đúng commit |
+| 2.6 | Helm: namespace `ovc-actions-<env>`, RBAC tối thiểu, NetworkPolicy, ResourceQuota; chặn `/api/actions` ở ingress | `deploy/helm/ovc-server/` | Pod job không tới được MongoDB, MinIO, API cluster |
+| 2.7 | Web: tab Actions, đồ thị job, log trực tiếp, "Run workflow" | `web/app/(app)/[owner]/[repo]/actions/` | Xem được log khi job đang chạy |
 
-**Nghiệm thu giai đoạn:** trên môi trường dev, `ovc push` một repo mẫu có matrix và `needs`, mọi job chạy xong và log xem được trên web.
+**Nghiệm thu:** trên dev, push repo mẫu có matrix và `needs`, mọi job xanh.
 
-## Giai đoạn 3: Secrets và điều khiển run (Trung bình)
+## Giai đoạn 3: Secrets và điều khiển
 
-Phụ thuộc: giai đoạn 2.
-
-| ID | Subtask | Xong khi |
+| ID | Việc | Xong khi |
 |---|---|---|
-| 3.1 | Secrets và variables theo repo và org, mã hóa khi lưu | DB không có giá trị thô; API không trả lại giá trị |
-| 3.2 | Che secret trong log | Job `echo` secret chỉ hiện `***` |
-| 3.3 | `concurrency` và `cancel-in-progress` | Push liên tiếp hủy đúng run cũ |
-| 3.4 | Hủy run, chạy lại (cả run hoặc job lỗi) | Pod của job bị hủy được dọn |
-| 3.5 | Job treo: quá `timeout-minutes` hoặc runner mất kết nối thì đánh dấu thất bại | Tắt runner giữa chừng, run vẫn kết thúc |
-| 3.6 | Web: trang quản lý secrets, variables, nút hủy và chạy lại | Chỉ owner sửa được secrets |
+| 3.1 | Secrets, variables theo repo, org; mã hóa khi lưu; che trong log | Log chỉ hiện `***` |
+| 3.2 | `concurrency`, hủy, chạy lại, `timeout-minutes`, job treo | Tắt pod giữa chừng, run vẫn kết thúc |
+| 3.3 | `schedule` | Hai pod ovc-api, mỗi mốc chỉ một run |
+| 3.4 | Reusable workflow (`workflow_call`) | Workflow gọi workflow chạy đúng |
+| 3.5 | Environments có người duyệt | Job chờ đến khi được duyệt |
 
-## Giai đoạn 4: Artifacts, cache, schedule (Trung bình)
+## Giai đoạn 4: Artifacts và cache
 
-Phụ thuộc: giai đoạn 3.
-
-| ID | Subtask | Xong khi |
+| ID | Việc | Xong khi |
 |---|---|---|
-| 4.1 | Bật cache server của runner, lưu trên MinIO; kiểm tra `actions/cache`, `upload-artifact@v4`, `download-artifact@v4` | Job sau tải được artifact của job trước; nếu cần thêm API ở server thì tách subtask mới |
-| 4.2 | Tách cache theo repo | Repo này không đọc được cache của repo khác |
-| 4.3 | Trigger `schedule` (UTC), chỉ chạy một lần dù có nhiều pod ovc-api | Test hai pod, mỗi mốc giờ tạo đúng một run |
-| 4.4 | Giới hạn kích thước log và xóa run, log, artifact cũ | Dữ liệu quá hạn được xóa tự động |
-| 4.5 | Tài liệu cho người dùng: cú pháp hỗ trợ và những điểm khác GitHub | `docs/actions.md` |
+| 4.1 | Service artifacts lưu trên MinIO, theo kết quả 0.3 | Job sau tải được artifact của job trước |
+| 4.2 | Service cache, tách theo repo và nhánh | Repo này không đọc được cache repo khác |
+| 4.3 | Giới hạn dung lượng, tự xóa dữ liệu cũ | Dữ liệu quá hạn bị xóa |
+
+## Giai đoạn 5: Container và Docker
+
+Phụ thuộc: quyết định D2.
+
+| ID | Việc | Xong khi |
+|---|---|---|
+| 5.1 | `container:` và `services:` bằng container hooks | Job dùng service `postgres` chạy xanh |
+| 5.2 | Docker action và `docker build` | `docker/build-push-action` chạy được trên máy runner riêng |
+
+## Giai đoạn 6: Tương thích API
+
+| ID | Việc | Xong khi |
+|---|---|---|
+| 6.1 | `GITHUB_TOKEN` và `permissions:` | Token không vượt quyền đã khai |
+| 6.2 | Phần REST API mà các action phổ biến gọi | Danh sách action thử nghiệm chạy xanh |
+| 6.3 | (Nếu chọn D1) xuất repo dạng git | `git log`, `git describe` chạy trong job |
+
+## Giai đoạn 7: Pull request và release
+
+Làm sau khi ovc có pull request, tag, release: trigger `pull_request`, `pull_request_target`, `release`, và quy tắc không đưa secrets cho PR từ fork.
 
 ---
 
-## Giả định
+## Quyết định cần chốt
 
-| # | Giả định | Trạng thái |
+| # | Câu hỏi | Đề xuất |
 |---|---|---|
-| A1 | Runner nhận URL đầy đủ trong `uses:` | Đã kiểm tra trong tài liệu Gitea |
-| A2 | Có chế độ Kubernetes không cần Docker daemon (k8s từ 1.30) | Đã kiểm tra trong tài liệu runner, chưa chạy thử |
-| A3 | `Task.workflow_payload` chứa một job đã tách matrix, nên server phải tự tách | Chưa kiểm tra (0.3) |
-| A4 | Cache server của runner đủ cho artifacts v4 | Chưa kiểm tra (4.1) |
-| A5 | VPS đủ CPU và RAM để chạy job cạnh ovc prod | Chưa kiểm tra |
+| D1 | Có cần lệnh `git` chạy được trong job không? | Chưa. Làm sau giai đoạn 4 nếu người dùng cần |
+| D2 | Docker chạy ở đâu? | Một VPS riêng cho runner. Không bật `privileged` trên máy đang chạy prod |
 
 ## Rủi ro
 
-| # | Rủi ro | Khả năng | Ảnh hưởng | Giảm thiểu |
-|---|---|---|---|---|
-| R1 | Code trong job (kể cả từ `uses:`) phá hoại hoặc đọc dữ liệu cluster; prod chạy cùng máy | Trung bình | Cao | Namespace riêng, NetworkPolicy, giới hạn tài nguyên, admin bật từng repo; cân nhắc máy riêng cho runner |
-| R2 | Giao thức Gitea đổi khi runner lên phiên bản mới | Trung bình | Trung bình | Ghim phiên bản runner, test hợp đồng ở 0.2 |
-| R3 | Bộ tính biểu thức lệch với GitHub | Cao | Trung bình | Chỉ làm phần server cần, ghi rõ phần hỗ trợ |
-| R4 | Job ngốn tài nguyên làm chậm ovc prod | Trung bình | Cao | ResourceQuota, giới hạn số job chạy song song |
+| # | Rủi ro | Ảnh hưởng | Giảm thiểu |
+|---|---|---|---|
+| R1 | Giao thức GitHub đổi theo phiên bản runner | Cao | Ghim phiên bản, test hợp đồng từ 0.2 |
+| R2 | Code trong job phá hoại hoặc đọc dữ liệu cluster; prod cùng máy | Cao | Namespace riêng, NetworkPolicy, quota, admin bật từng repo, máy riêng |
+| R3 | Action mới đòi runner mới hơn bản đã ghim | Trung bình | Nâng phiên bản định kỳ, chạy lại test hợp đồng |
+| R4 | Job ngốn tài nguyên làm chậm ovc prod | Cao | ResourceQuota, giới hạn job song song |
 
-## Chưa biết
+## Chưa kiểm chứng
 
-- Tên header xác thực của runner (0.1).
-- Mã hóa trên dây là protobuf hay JSON (0.3).
-- Server hay runner tính `if` của job (0.3).
-- Runner pod ở chế độ Kubernetes cần quyền gì ngoài RBAC (0.4).
-- Phiên bản Kubernetes trên VPS (0.4).
-
-## Bước tiếp theo
-
-- Làm giai đoạn 0 trước; cập nhật plan theo kết quả rồi mới chia việc giai đoạn 2.
+- Runner chính thức có nối được với server Bun tự viết không (0.2).
+- Artifacts và cache v4 (0.3).
+- VPS có đủ CPU, RAM để chạy job cạnh prod không.
