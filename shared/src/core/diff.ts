@@ -152,45 +152,98 @@ export async function findBlobHash(treeHash: string | null, path: string, load: 
   return e?.type === "blob" ? e.hash : null;
 }
 
-/** Above this many cells the LCS table is too big; fall back to "delete all, add all". */
-const MAX_LCS_CELLS = 250_000;
+/**
+ * Edits the line diff searches for at most. Myers' cost grows with this, not with file size; past
+ * it the two versions barely share anything, and "delete all, add all" is shown instead.
+ */
+const MAX_EDIT_DISTANCE = 2000;
 
-/** Simple LCS line-by-line diff for file comparison. */
+/**
+ * Line-by-line diff with Myers' algorithm (the one git uses): O((n + m) · d) time and O(d²)
+ * memory for d changed lines, so a small change in a large file stays cheap.
+ */
 export function computeLineDiff(oldText: string, newText: string): LineDiff[] {
   const oldLines = oldText ? oldText.split("\n") : [];
   const newLines = newText ? newText.split("\n") : [];
-  const dels = () => oldLines.map((text): LineDiff => ({ type: "del", text }));
-  const adds = () => newLines.map((text): LineDiff => ({ type: "add", text }));
+  const out: LineDiff[] = [];
+  const same = (from: number, to: number) => { for (let i = from; i < to; i++) out.push({ type: "same", text: oldLines[i]! }); };
+  const dels = (from: number, to: number) => { for (let i = from; i < to; i++) out.push({ type: "del", text: oldLines[i]! }); };
+  const adds = (from: number, to: number) => { for (let j = from; j < to; j++) out.push({ type: "add", text: newLines[j]! }); };
 
-  if (!oldLines.length) return adds();
-  if (!newLines.length) return dels();
+  // Unchanged lines at both ends need no search.
+  let start = 0;
+  while (start < oldLines.length && start < newLines.length && oldLines[start] === newLines[start]) start++;
+  let endOld = oldLines.length;
+  let endNew = newLines.length;
+  while (endOld > start && endNew > start && oldLines[endOld - 1] === newLines[endNew - 1]) { endOld--; endNew--; }
 
-  const n = oldLines.length;
-  const m = newLines.length;
-  if (n * m > MAX_LCS_CELLS) return [...dels(), ...adds()];
-
-  // dp[i][j] = LCS length of oldLines[0..i) and newLines[0..j)
-  const dp: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(0));
-  for (let i = 1; i <= n; i++) {
-    for (let j = 1; j <= m; j++) {
-      dp[i]![j] = oldLines[i - 1] === newLines[j - 1]
-        ? dp[i - 1]![j - 1]! + 1
-        : Math.max(dp[i - 1]![j]!, dp[i]![j - 1]!);
-    }
+  same(0, start);
+  const script = myers(oldLines, newLines, start, endOld, start, endNew);
+  if (script) {
+    for (const [kind, from, to] of script) (kind === "same" ? same : kind === "del" ? dels : adds)(from, to);
+  } else {
+    dels(start, endOld);
+    adds(start, endNew);
   }
+  same(endOld, oldLines.length);
+  return out;
+}
 
-  const result: LineDiff[] = [];
-  let i = n;
-  let j = m;
-  while (i > 0 || j > 0) {
-    if (i > 0 && j > 0 && oldLines[i - 1] === newLines[j - 1]) {
-      result.push({ type: "same", text: oldLines[--i]! });
-      j--;
-    } else if (j > 0 && (i === 0 || dp[i]![j - 1]! >= dp[i - 1]![j]!)) {
-      result.push({ type: "add", text: newLines[--j]! });
-    } else {
-      result.push({ type: "del", text: oldLines[--i]! });
+/** The edit script turning a[a0..a1) into b[b0..b1), as index ranges; null past MAX_EDIT_DISTANCE. */
+function myers(a: string[], b: string[], a0: number, a1: number, b0: number, b1: number) {
+  const n = a1 - a0;
+  const m = b1 - b0;
+  if (!n && !m) return [];
+  const maxD = Math.min(n + m, MAX_EDIT_DISTANCE);
+  // Lines compared as small ints: one string comparison per line instead of one per step.
+  const ids = new Map<string, number>();
+  const id = (s: string) => { let v = ids.get(s); if (v === undefined) ids.set(s, (v = ids.size)); return v; };
+  const A = Int32Array.from({ length: n }, (_, i) => id(a[a0 + i]!));
+  const B = Int32Array.from({ length: m }, (_, j) => id(b[b0 + j]!));
+
+  // v[k + offset] = furthest x on diagonal k (k = x - y). trace[d] keeps v after step d for backtracking.
+  const offset = maxD + 1;
+  const v = new Int32Array(2 * offset + 1);
+  const trace: Int32Array[] = [];
+  let found = -1;
+  for (let d = 0; d <= maxD && found < 0; d++) {
+    for (let k = -d; k <= d; k += 2) {
+      let x = k === -d || (k !== d && v[k - 1 + offset]! < v[k + 1 + offset]!) ? v[k + 1 + offset]! : v[k - 1 + offset]! + 1;
+      let y = x - k;
+      while (x < n && y < m && A[x] === B[y]) { x++; y++; }
+      v[k + offset] = x;
+      if (x >= n && y >= m) { found = d; break; }
     }
+    trace.push(v.slice(offset - d - 1, offset + d + 2));
   }
-  return result.reverse();
+  if (found < 0) return null;
+
+  // Walk back from (n, m), collecting the steps in reverse.
+  type Op = ["same" | "del" | "add", number, number];
+  const ops: Op[] = [];
+  const push = (kind: Op[0], from: number, to: number) => {
+    if (from === to) return;
+    const last = ops[ops.length - 1];
+    if (last && last[0] === kind && last[1] === to) last[1] = from;
+    else ops.push([kind, from, to]);
+  };
+  let x = n;
+  let y = m;
+  for (let d = found; d > 0; d--) {
+    const prev = trace[d - 1]!; // covers k in [-d, d] at index k + d
+    const at = (k: number) => prev[k + d]!;
+    const k = x - y;
+    const down = k === -d || (k !== d && at(k - 1) < at(k + 1));
+    const pk = down ? k + 1 : k - 1;
+    const px = at(pk);
+    const py = px - pk;
+    const sx = down ? px : px + 1; // where this step's snake starts
+    push("same", a0 + sx, a0 + x);
+    if (down) push("add", b0 + py, b0 + py + 1);
+    else push("del", a0 + px, a0 + px + 1);
+    x = px;
+    y = py;
+  }
+  push("same", a0, a0 + x);
+  return ops.reverse();
 }
