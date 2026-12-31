@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -38,11 +38,12 @@ function State({ status, conclusion }: { status: string; conclusion: Conclusion 
   return <span className={`chip ${color}`}>{conclusion ?? status.replace("_", " ")}</span>;
 }
 
-/** Calls `load` now and every few seconds; `error` holds the last failure. */
+/** Calls `load` now and every few seconds, rendering only when the answer changes; `error` holds the last failure. */
 function usePolled<T>(load: () => Promise<T>, active: (data: T) => boolean) {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState("");
   const [round, setRound] = useState(0);
+  const last = useRef("");
   useEffect(() => {
     let stopped = false;
     let timer: ReturnType<typeof setTimeout>;
@@ -51,7 +52,11 @@ function usePolled<T>(load: () => Promise<T>, active: (data: T) => boolean) {
       try {
         next = await load();
         if (stopped) return;
-        setData(next);
+        const text = JSON.stringify(next);
+        if (text !== last.current) {
+          last.current = text;
+          setData(next);
+        }
         setError("");
       } catch (e) {
         if (stopped) return;
