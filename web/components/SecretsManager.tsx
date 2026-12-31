@@ -151,7 +151,7 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
         </label>
         <ValueField
           key={kind}
-          secret={kind === "secrets"}
+          secret={false}
           value={draft.value}
           onChange={(value) => setDraft({ ...draft, value })}
           onPaste={(e) => paste(e, "value")}
@@ -240,7 +240,7 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
   );
 }
 
-/** The value textarea. A secret is masked while typed, unless "Show" is on. */
+/** The value textarea. With `secret` it is masked unless "Show" is on. */
 function ValueField({
   secret,
   label = "Value",
