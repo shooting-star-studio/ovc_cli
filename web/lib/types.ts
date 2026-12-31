@@ -72,6 +72,27 @@ export interface Member {
   addedAt: string;
 }
 
+export type OrgRole = "member" | "owner";
+/** What every organization member gets on all of its repositories. */
+export type BaseRole = "none" | "read" | "write";
+
+/** GET /orgs items, GET|PATCH /orgs/:org, POST /orgs. `role` is the caller's. */
+export interface Org {
+  id: string;
+  /** lowercase; the owner segment of its repositories' URLs */
+  name: string;
+  displayName: string;
+  baseRole: BaseRole;
+  createdAt: string;
+  role: OrgRole;
+}
+
+export interface OrgMember {
+  username: string;
+  role: OrgRole;
+  addedAt: string;
+}
+
 // ------------------------------------------------------------------ wire: history
 
 export interface Person {

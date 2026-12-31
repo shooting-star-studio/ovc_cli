@@ -4,33 +4,53 @@ import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/u
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { repoApiPath, request } from "@/lib/client";
-import type { Member, Role } from "@/lib/types";
 import { Av, RoleTag } from "./app/bits";
 import { When } from "./ui";
 
-const ROLES: Role[] = ["read", "write", "owner"];
+const REPO_ROLES = ["read", "write", "owner"];
+const REPO_HELP = (
+  <>
+    <b>read</b>: clone and pull · <b>write</b>: also push · <b>owner</b>: also manage members.
+  </>
+);
 
+/**
+ * Members of a repository, or of an organization when `apiPath`, `roles` and `help` say so.
+ * Owners add, change and remove members; with `canLeave`, anyone can remove themself.
+ */
 export function MembersManager({
   owner,
   repo,
   members,
   me,
   canManage,
+  canLeave = canManage,
+  apiPath,
+  roles = REPO_ROLES,
+  help = REPO_HELP,
+  intro,
 }: {
   owner: string;
-  repo: string;
-  members: Member[];
+  /** omitted for an organization */
+  repo?: string;
+  members: { username: string; role: string; addedAt: string }[];
   me: string;
   canManage: boolean;
+  canLeave?: boolean;
+  apiPath?: string;
+  roles?: string[];
+  help?: ReactNode;
+  intro?: ReactNode;
 }) {
   const router = useRouter();
   const [username, setUsername] = useState("");
-  const [role, setRole] = useState<Role>("read");
+  const [role, setRole] = useState(roles[0]!);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-  const path = `${repoApiPath(owner, repo)}/members`;
+  const path = apiPath ?? `${repoApiPath(owner, repo!)}/members`;
+  const where = repo ? `${owner}/${repo}` : owner;
 
   async function run(key: string, fn: () => Promise<unknown>) {
     setBusy(key);
@@ -48,6 +68,7 @@ export function MembersManager({
   return (
     <div className="stack-y" style={{ maxWidth: 880 }}>
       {error && <p className="err" role="alert">{error}</p>}
+      {intro}
       <div className="flat">
         <div>
           {canManage && (
@@ -65,10 +86,10 @@ export function MembersManager({
                 Add a member
                 <Input value={username} onChange={(e) => setUsername(e.target.value)} required placeholder="username" aria-label="Username" />
               </label>
-              <Select value={role} onValueChange={(v) => setRole(v as Role)}>
+              <Select value={role} onValueChange={setRole}>
                 <SelectTrigger className="sel" aria-label="Role" />
                 <SelectContent>
-                  {ROLES.map((r) => (
+                  {roles.map((r) => (
                     <SelectItem key={r} value={r}>
                       {r}
                     </SelectItem>
@@ -79,7 +100,7 @@ export function MembersManager({
                 {busy === "add" ? "Adding…" : "Add"}
               </Button>
               <small className="dim" style={{ width: "100%" }}>
-                <b>read</b>: clone and pull · <b>write</b>: also push · <b>owner</b>: also manage members.
+                {help}
               </small>
             </form>
           )}
@@ -101,7 +122,7 @@ export function MembersManager({
                     <Select value={m.role} disabled={busy !== null} onValueChange={(v) => run(`role:${m.username}`, () => request("POST", path, { username: m.username, role: v }))}>
                       <SelectTrigger className="sel" aria-label={`Role of ${m.username}`} />
                       <SelectContent>
-                  {ROLES.map((r) => (
+                  {roles.map((r) => (
                     <SelectItem key={r} value={r}>
                       {r}
                     </SelectItem>
@@ -113,7 +134,7 @@ export function MembersManager({
                       disabled={busy !== null}
                       onClick={() => {
                         const self = m.username === me;
-                        if (!confirm(self ? `Leave ${owner}/${repo}? You will lose access.` : `Remove ${m.username} from ${owner}/${repo}?`)) return;
+                        if (!confirm(self ? `Leave ${where}? You will lose access.` : `Remove ${m.username} from ${where}?`)) return;
                         run(`del:${m.username}`, async () => {
                           await request("DELETE", `${path}/${encodeURIComponent(m.username)}`);
                           if (self) window.location.assign("/dashboard");
@@ -126,8 +147,25 @@ export function MembersManager({
                   </>
                 ) : (
                   <>
-                    <span />
-                    <RoleTag role={m.role} />
+                    {canLeave && m.username === me ? <RoleTag role={m.role} /> : <span />}
+                    {canLeave && m.username === me ? (
+                      <button
+                        type="button"
+                        disabled={busy !== null}
+                        className="rev"
+                        onClick={() => {
+                          if (!confirm(`Leave ${where}? You will lose access.`)) return;
+                          run("leave", async () => {
+                            await request("DELETE", `${path}/${encodeURIComponent(me)}`);
+                            window.location.assign("/dashboard");
+                          });
+                        }}
+                      >
+                        {busy === "leave" ? "Leaving…" : "Leave"}
+                      </button>
+                    ) : (
+                      <RoleTag role={m.role} />
+                    )}
                   </>
                 )}
               </div>

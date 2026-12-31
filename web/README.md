@@ -67,7 +67,7 @@ The browser's address is the incoming `CF-Connecting-IP`, else the first `X-Forw
 Pages: `/signup`, `/login`, `/` (landing page), `/dashboard` (my repositories), `/new`, `/<owner>/<repo>` (files and
 README), `/<owner>/<repo>/history` (`?branch=`, `?limit=` for "Show more", `?c=` selected changeset), `/<owner>/<repo>/branches`, `/<owner>/<repo>/changeset/<hash>`,
 `/<owner>/<repo>/tree/<rev>/<path…>` (`rev` is a branch or changeset hash; `path` optional),
-`/<owner>/<repo>/settings` (members and deletion), `/<owner>/<repo>/settings` (delete), `/settings/profile`, `/settings/tokens`.
+`/<owner>/<repo>/settings` (members and deletion), `/<owner>/<repo>/settings` (delete), `/settings/profile`, `/settings/tokens`, `/organizations/new`, `/orgs/<org>` (its repositories), `/orgs/<org>/people`, `/orgs/<org>/settings`.
 
 ## API contract
 
@@ -106,11 +106,19 @@ The form offers 7 / 30 / 90 days or no expiry.
 | Request | Response |
 |---|---|
 | `GET /repos` | `200 {repos: (Repo & {role})[]}` |
-| `POST /repos {name}` | `201 Repo & {role: "owner"}` (empty: the repo page shows the first-push commands); 400 bad name, 409 exists |
+| `POST /repos {name, owner?}` | `201 Repo & {role: "owner"}` (empty: the repo page shows the first-push commands); `owner` is the caller (default) or an organization they belong to, else 404; 400 bad name, 409 exists |
 | `GET /repos/:owner/:repo` | `200 Repo & {role}` |
 | `GET /repos/:owner/:repo/members` | `200 {members: [{username, role, addedAt}]}` |
 | `POST /repos/:owner/:repo/members {username, role}` | `200 {username, role}` (owner; adds or changes); 404 unknown user, 400 if it would leave no owner |
 | `DELETE /repos/:owner/:repo/members/:username` | `200 {ok: true}` (owner); 400 if it would leave no owner |
+| `GET /orgs` | `{orgs: [{id, name, displayName, baseRole, createdAt, role}]}`: the caller's organizations; `role` is `member` or `owner` |
+| `POST /orgs {name, displayName?}` | `201` the organization, caller as owner; 400 invalid, 409 when a user or organization has the name |
+| `GET /orgs/:org` | the organization; 404 unless the caller is a member |
+| `PATCH /orgs/:org {displayName?, baseRole?}` | the organization (owner); `baseRole` is `none`, `read` or `write` |
+| `DELETE /orgs/:org` | `200 {ok: true}` (owner); 400 while it owns repositories |
+| `GET /orgs/:org/members` | `{members: [{username, role, addedAt}]}` |
+| `POST /orgs/:org/members {username, role}` | adds or changes a member (owner); 400 if it would leave no owner |
+| `DELETE /orgs/:org/members/:username` | `200 {ok: true}` (owner, or the member themself); 400 if it would leave no owner |
 
 `Repo = {id, owner, name, fullName, defaultBranch, createdAt}`; `role` is the caller's
 (`read` / `write` / `owner`).

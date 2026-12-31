@@ -11,7 +11,7 @@ import { parsePins, PIN_COOKIE, pinnedFirst } from "@/lib/pins";
 export const metadata: Metadata = { title: "Repositories" };
 
 export default async function RepositoriesPage() {
-  const [me, repos, jar] = await Promise.all([api.me(), api.repos(), cookies()]);
+  const [me, repos, jar, orgs] = await Promise.all([api.me(), api.repos(), cookies(), api.orgs()]);
   const pins = parsePins(jar.get(PIN_COOKIE)?.value);
   const now = Date.now();
   // shortcut: one request per repository, newest 200 changesets; add a summary endpoint when accounts hold many repositories.
@@ -38,7 +38,7 @@ export default async function RepositoriesPage() {
           </h1>
         </div>
         <div className="acts">
-          <NewRepo owner={me.username} className="pill fill">
+          <NewRepo owner={me.username} owners={orgs.map((o) => o.name)} className="pill fill">
             <Icon name="plus" />
             New repository
           </NewRepo>

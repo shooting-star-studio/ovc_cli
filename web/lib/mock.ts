@@ -2,8 +2,8 @@
 // the same JSON shapes and error statuses as server/src (auth/routes.ts, index.ts), so every page
 // and form can be tried without the API. State lives in this Node process and resets on restart.
 //
-// Seed accounts: demo / demo1234 (owns demo/demo, demo/website; write on alice/shared),
-//                alice / alice1234, bob / bob12345.
+// Seed accounts: demo / demo1234 (owns demo/demo, demo/website; write on alice/shared;
+//                owner of the organization acme), alice / alice1234 (member of acme), bob / bob12345.
 // With OVC_PROXY_SECRET set, sessions need the matching X-OVC-Proxy-Secret header, as in the API.
 
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -14,7 +14,11 @@ import type {
   DiffReply,
   DiffStatus,
   FileChange,
+  BaseRole,
   Member,
+  Org,
+  OrgMember,
+  OrgRole,
   Perm,
   Repo,
   Role,
@@ -47,6 +51,14 @@ interface MockRepo {
   /** treeHash → flat map of file path → entry. */
   snapshots: Map<string, Map<string, FileEntry>>;
 }
+interface MockOrg {
+  id: string;
+  name: string;
+  displayName: string;
+  baseRole: BaseRole;
+  createdAt: string;
+  members: Map<string, { role: OrgRole; addedAt: string }>;
+}
 interface MockToken extends AccessToken {
   userId: string;
   secretHash: string;
@@ -57,6 +69,7 @@ interface State {
   sessions: Map<string, { userId: string; expiresAt: number }>; // by sha256(sid)
   tokens: Map<string, MockToken>; // by id
   repos: Map<string, MockRepo>; // by "owner/name" lowercased
+  orgs: Map<string, MockOrg>; // by name
   blobs: Map<string, string>;
 }
 
@@ -186,14 +199,14 @@ function resolveRev(repo: MockRepo, rev: string): WireCommit | null {
 
 // ------------------------------------------------------------------ seed data
 
-function newRepo(s: State, owner: string, name: string, at: string): MockRepo {
+function newRepo(s: State, owner: string, name: string, at: string, creator = owner): MockRepo {
   const repo: MockRepo = {
     id: oid(),
     owner,
     name,
     defaultBranch: "main",
     createdAt: at,
-    members: new Map([[owner, { role: "owner", addedAt: at }]]),
+    members: new Map([[creator, { role: "owner", addedAt: at }]]),
     refs: new Map(),
     commits: new Map(),
     snapshots: new Map(),
@@ -203,7 +216,7 @@ function newRepo(s: State, owner: string, name: string, at: string): MockRepo {
 }
 
 function seed(): State {
-  const s: State = { users: new Map(), sessions: new Map(), tokens: new Map(), repos: new Map(), blobs: new Map() };
+  const s: State = { users: new Map(), sessions: new Map(), tokens: new Map(), repos: new Map(), orgs: new Map(), blobs: new Map() };
   const at = new Date(Date.UTC(2026, 9, 20)).toISOString();
   for (const [username, password] of [
     ["demo", "demo1234"],
@@ -283,6 +296,20 @@ function seed(): State {
   shared.members.set("bob", { role: "read", addedAt: isoDay(6) });
 
   newRepo(s, "alice", "private", isoDay(4));
+
+  s.orgs.set("acme", {
+    id: oid(),
+    name: "acme",
+    displayName: "Acme Inc.",
+    baseRole: "read",
+    createdAt: isoDay(5),
+    members: new Map([
+      ["demo", { role: "owner", addedAt: isoDay(5) }],
+      ["alice", { role: "member", addedAt: isoDay(5) }],
+    ]),
+  });
+  const site = newRepo(s, "acme", "site", isoDay(5), "demo");
+  commit(s, site, { branch: "main", author: demo, date: day(5), message: "Start the Acme site", files: { "README.md": "# site\n\nAcme's website.\n" } });
   return s;
 }
 
@@ -346,13 +373,38 @@ const describeRepo = (r: MockRepo) => ({
 
 const RANK: Record<Role, number> = { read: 1, write: 2, owner: 3 };
 
+/** The user's role on `repo`, with organization roles folded in as Auth.roleOf does. */
+function roleOn(repo: MockRepo, username: string): Role | null {
+  const direct = repo.members.get(username)?.role ?? null;
+  const org = state().orgs.get(repo.owner);
+  const om = org?.members.get(username)?.role;
+  if (!org || !om || direct === "owner") return direct;
+  if (om === "owner") return "owner";
+  if (org.baseRole === "none") return direct;
+  return !direct || RANK[org.baseRole] > RANK[direct] ? org.baseRole : direct;
+}
+
 /** 401 anonymous, 404 no access, 403 too little access: as Auth.authorize in the API. */
 function authorize(user: MockUser, owner: string, name: string, need: Role) {
   const repo = state().repos.get(repoKey(owner, name));
-  const m = repo?.members.get(user.username);
-  if (!repo || !m) throw new HttpError(404, `repository not found: ${owner}/${name}`);
-  if (RANK[m.role] < RANK[need]) throw new HttpError(403, `${need} access required (you have ${m.role})`);
-  return { repo, role: m.role };
+  const role = repo && roleOn(repo, user.username);
+  if (!repo || !role) throw new HttpError(404, `repository not found: ${owner}/${name}`);
+  if (RANK[role] < RANK[need]) throw new HttpError(403, `${need} access required (you have ${role})`);
+  return { repo, role };
+}
+
+function orgFor(user: MockUser, name: string, need: OrgRole = "member") {
+  const org = state().orgs.get(name.toLowerCase());
+  const m = org?.members.get(user.username);
+  if (!org || !m) throw new HttpError(404, `organization not found: ${name}`);
+  if (need === "owner" && m.role !== "owner") throw new HttpError(403, "organization owner access required");
+  return { org, role: m.role };
+}
+
+const describeOrg = (o: MockOrg, role: OrgRole): Org => ({ id: o.id, name: o.name, displayName: o.displayName, baseRole: o.baseRole, createdAt: o.createdAt, role });
+
+function assertAnotherOrgOwner(org: MockOrg, except: string) {
+  if (![...org.members].some(([u, m]) => u !== except && m.role === "owner")) throw new HttpError(400, "an organization needs at least one owner");
 }
 
 async function body(req: Request): Promise<Record<string, unknown>> {
@@ -367,6 +419,7 @@ const USER_RE = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
 const REPO_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const RESERVED = new Set([
   "api", "auth", "tokens", "repos", "healthz", "settings", "login", "logout", "signup", "new",
+  "dashboard", "repositories", "welcome", "install", "orgs", "organizations",
   "admin", "static", "_next", "favicon.ico", "robots.txt",
 ]);
 
@@ -389,7 +442,7 @@ async function route(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const parts = url.pathname.split("/").filter(Boolean).map(decodeURIComponent);
   const s = state();
-  const key = `${req.method} /${parts.map((p, i) => (i === 0 || (parts[0] === "auth" && i === 1) || (parts[0] === "repos" && i === 3) ? p : ":")).join("/")}`;
+  const key = `${req.method} /${parts.map((p, i) => (i === 0 || (parts[0] === "auth" && i === 1) || (parts[0] === "repos" && i === 3) || (parts[0] === "orgs" && i === 2) ? p : ":")).join("/")}`;
 
   switch (key) {
     case "GET /healthz":
@@ -405,7 +458,7 @@ async function route(req: Request): Promise<Response> {
         throw new HttpError(400, "username: 1-39 lowercase letters, digits or '-', not starting or ending with '-'");
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpError(400, "invalid email");
       if (password.length < 8 || password.length > 256) throw new HttpError(400, "password must be 8-256 characters");
-      if (s.users.has(username) || [...s.users.values()].some((u) => u.email === email))
+      if (s.users.has(username) || s.orgs.has(username) || [...s.users.values()].some((u) => u.email === email))
         throw new HttpError(409, "username or email already taken");
       const u: MockUser = { id: oid(), username, email, createdAt: now(), password };
       s.users.set(username, u);
@@ -481,18 +534,21 @@ async function route(req: Request): Promise<Response> {
     case "GET /repos": {
       const u = requireUser(req);
       const repos: Repo[] = [...s.repos.values()]
-        .filter((r) => r.members.has(u.username))
+        .filter((r) => roleOn(r, u.username))
         .sort((a, b) => a.owner.localeCompare(b.owner) || a.name.toLowerCase().localeCompare(b.name.toLowerCase()))
-        .map((r) => ({ ...describeRepo(r), role: r.members.get(u.username)!.role }));
+        .map((r) => ({ ...describeRepo(r), role: roleOn(r, u.username)! }));
       return json({ repos });
     }
     case "POST /repos": {
       const u = requireUser(req);
-      const name = String((await body(req)).name ?? "").trim();
+      const b = await body(req);
+      const owner = String(b.owner ?? u.username).trim().toLowerCase();
+      if (owner !== u.username) orgFor(u, owner);
+      const name = String(b.name ?? "").trim();
       if (!REPO_NAME_RE.test(name) || name === "." || name === "..")
         throw new HttpError(400, "name: up to 100 letters, digits, '.', '_' or '-', starting with a letter or digit");
-      if (s.repos.has(repoKey(u.username, name))) throw new HttpError(409, `${u.username}/${name} already exists`);
-      return json({ ...describeRepo(newRepo(s, u.username, name, now())), role: "owner" }, 201);
+      if (s.repos.has(repoKey(owner, name))) throw new HttpError(409, `${owner}/${name} already exists`);
+      return json({ ...describeRepo(newRepo(s, owner, name, now(), u.username)), role: "owner" }, 201);
     }
     case "GET /repos/:/:": {
       const { repo, role } = authorize(requireUser(req), parts[1], parts[2], "read");
@@ -530,6 +586,74 @@ async function route(req: Request): Promise<Response> {
       if (!m) throw new HttpError(404, `${parts[4]} is not a member`);
       if (m.role === "owner") assertAnotherOwner(repo, username);
       repo.members.delete(username);
+      return json({ ok: true });
+    }
+
+    case "GET /orgs": {
+      const u = requireUser(req);
+      const orgs = [...s.orgs.values()].filter((o) => o.members.has(u.username)).map((o) => describeOrg(o, o.members.get(u.username)!.role));
+      return json({ orgs: orgs.sort((a, b) => a.name.localeCompare(b.name)) });
+    }
+    case "POST /orgs": {
+      const u = requireUser(req);
+      const b = await body(req);
+      const name = String(b.name ?? "").trim().toLowerCase();
+      if (!USER_RE.test(name) || RESERVED.has(name)) throw new HttpError(400, "name: 1-39 lowercase letters, digits or '-', not starting or ending with '-'");
+      if (s.users.has(name) || s.orgs.has(name)) throw new HttpError(409, `the name ${name} is already taken`);
+      const org: MockOrg = { id: oid(), name, displayName: String(b.displayName ?? "").trim() || name, baseRole: "read", createdAt: now(), members: new Map([[u.username, { role: "owner", addedAt: now() }]]) };
+      s.orgs.set(name, org);
+      return json(describeOrg(org, "owner"), 201);
+    }
+    case "GET /orgs/:": {
+      const { org, role } = orgFor(requireUser(req), parts[1]);
+      return json(describeOrg(org, role));
+    }
+    case "PATCH /orgs/:": {
+      const { org } = orgFor(requireUser(req), parts[1], "owner");
+      const b = await body(req);
+      if (b.displayName !== undefined) {
+        const d = String(b.displayName).trim();
+        if (!d || d.length > 100) throw new HttpError(400, "display name: 1-100 characters");
+        org.displayName = d;
+      }
+      if (b.baseRole !== undefined) {
+        if (!["none", "read", "write"].includes(String(b.baseRole))) throw new HttpError(400, 'baseRole must be "none", "read" or "write"');
+        org.baseRole = b.baseRole as BaseRole;
+      }
+      return json(describeOrg(org, "owner"));
+    }
+    case "DELETE /orgs/:": {
+      const { org } = orgFor(requireUser(req), parts[1], "owner");
+      if ([...s.repos.values()].some((r) => r.owner === org.name)) throw new HttpError(400, "delete or move the organization's repositories first");
+      s.orgs.delete(org.name);
+      return json({ ok: true });
+    }
+    case "GET /orgs/:/members": {
+      const { org } = orgFor(requireUser(req), parts[1]);
+      const members: OrgMember[] = [...org.members].map(([username, m]) => ({ username, ...m })).sort((a, b) => a.username.localeCompare(b.username));
+      return json({ members });
+    }
+    case "POST /orgs/:/members": {
+      const { org } = orgFor(requireUser(req), parts[1], "owner");
+      const b = await body(req);
+      const role = b.role as OrgRole;
+      if (role !== "member" && role !== "owner") throw new HttpError(400, 'role must be "member" or "owner"');
+      const username = String(b.username ?? "").trim().toLowerCase();
+      if (!s.users.has(username)) throw new HttpError(404, `no such user: ${b.username}`);
+      const prev = org.members.get(username);
+      if (prev?.role === "owner" && role !== "owner") assertAnotherOrgOwner(org, username);
+      org.members.set(username, { role, addedAt: prev?.addedAt ?? now() });
+      return json({ username, role });
+    }
+    case "DELETE /orgs/:/members/:": {
+      const u = requireUser(req);
+      const { org, role: mine } = orgFor(u, parts[1]);
+      const username = parts[3].toLowerCase();
+      const m = org.members.get(username);
+      if (!m) throw new HttpError(404, `${parts[3]} is not a member`);
+      if (mine !== "owner" && username !== u.username) throw new HttpError(403, "organization owner access required");
+      if (m.role === "owner") assertAnotherOrgOwner(org, username);
+      org.members.delete(username);
       return json({ ok: true });
     }
   }
@@ -617,6 +741,7 @@ async function route(req: Request): Promise<Response> {
 }
 
 function assertAnotherOwner(repo: MockRepo, except: string) {
+  if (state().orgs.has(repo.owner)) return; // org owners always own its repositories
   const others = [...repo.members].filter(([u, m]) => u !== except && m.role === "owner").length;
   if (others === 0) throw new HttpError(400, "a repository needs at least one owner");
 }
