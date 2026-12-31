@@ -5,6 +5,7 @@ import { MongoServerError, ObjectId } from "mongodb";
 import { deflateRawSync } from "node:zlib";
 import { EMPTY_HASH, sha256 } from "@ovc/shared/core/hash.ts";
 import { ancestors, mergeBase, mergeTrees } from "@ovc/shared/core/merge.ts";
+import type { AiReviewer } from "./ai/job.ts";
 import { computeFileChanges } from "@ovc/shared/storage/changes.ts";
 import type { ChangesetV2, Commit } from "@ovc/shared/storage/objects.ts";
 import type { PullDoc, PullState } from "./auth/model.ts";
@@ -133,6 +134,11 @@ async function mergeBranches(
   return hash;
 }
 
+async function latestReview(auth: Auth, pull: ObjectId) {
+  const [r] = await auth.c.reviews.find({ pull }).sort({ startedAt: -1 }).limit(1).toArray();
+  return r ? { status: r.status, headSha: r.headSha, error: r.error ?? null } : null;
+}
+
 async function usernames(auth: Auth, ids: ObjectId[]) {
   const users = await auth.c.users.find({ _id: { $in: ids } }).toArray();
   const byId = new Map(users.map((u) => [u._id.toHexString(), u.username]));
@@ -165,7 +171,8 @@ async function describe(auth: Auth, docs: PullDoc[]) {
  *
  *   GET /repos/:owner/:repo/compare?base=&head=
  *   GET|POST /repos/:owner/:repo/pulls         GET|PATCH /repos/:owner/:repo/pulls/:number
- *   POST /repos/:owner/:repo/pulls/:number/comments|merge
+ *   POST /repos/:owner/:repo/pulls/:number/comments|merge|review
+ *   GET|PUT /repos/:owner/:repo/ovc-ai            (PUT {enabled}: owners only)
  */
 export async function pullRoutes(
   auth: Auth,
@@ -173,8 +180,9 @@ export async function pullRoutes(
   req: Request,
   url: URL,
   principal: () => Promise<Principal | null>,
+  ai: AiReviewer,
 ): Promise<Response | null> {
-  const m = /^\/repos\/([^/]+)\/([^/]+)\/(compare|pulls)(?:\/(\d{1,9})(?:\/(comments|merge))?)?$/.exec(url.pathname);
+  const m = /^\/repos\/([^/]+)\/([^/]+)\/(compare|pulls|ovc-ai)(?:\/(\d{1,9})(?:\/(comments|merge|review))?)?$/.exec(url.pathname);
   if (!m) return null;
   const [, rawOwner, rawName, kind, number, action] = m;
   const route = `${req.method} ${kind}${number ? "/:" : ""}${action ? `/${action}` : ""}`;
@@ -195,7 +203,36 @@ export async function pullRoutes(
       return pull;
     };
 
+    const aiSettings = (enabled: boolean) => ({
+      enabled,
+      configured: ai.config !== null,
+      provider: ai.config?.provider ?? null,
+      model: ai.config?.model ?? null,
+    });
+
     switch (route) {
+      case "GET ovc-ai":
+        return json({ ...aiSettings(repo.aiReview === true), canManage: role === "owner" });
+
+      case "PUT ovc-ai": {
+        const b = await input();
+        if (role !== "owner") throw new HttpError(403, "only an owner can change ovc-ai");
+        if (typeof b.enabled !== "boolean") throw new HttpError(400, "enabled: true or false");
+        await auth.c.repos.updateOne({ _id: repo._id }, { $set: { aiReview: b.enabled } });
+        return json({ ...aiSettings(b.enabled), canManage: true });
+      }
+
+      case "POST pulls/:/review": {
+        auth.requireSession(p);
+        if (!canWrite) throw new HttpError(403, "write access required to start a review");
+        const pull = await find();
+        if (pull.state !== "open") throw new HttpError(400, `the pull request is ${pull.state}`);
+        if (!repo.aiReview) throw new HttpError(400, "ovc-ai is off for this repository: an owner can turn it on in Settings");
+        if (!ai.config) throw new HttpError(400, "the server has no AI model configured");
+        if (!(await ai.start(repo, pull))) throw new HttpError(409, "a review is already running, or a branch is missing");
+        return json({ ok: true }, 202);
+      }
+
       case "GET compare": {
         const base = url.searchParams.get("base") ?? "";
         const head = url.searchParams.get("head") ?? "";
@@ -256,6 +293,8 @@ export async function pullRoutes(
           }
           throw e;
         }
+        // never awaited: opening a pull request must not wait for, or fail with, the model
+        if (repo.aiReview) void ai.start(repo, doc).catch((e) => console.error("ovc-ai could not start:", e));
         return json((await describe(auth, [doc]))[0], 201);
       }
 
@@ -265,6 +304,8 @@ export async function pullRoutes(
         // an open pull request follows its branches; a finished one keeps the commits it ended with
         const baseSha = pull.state === "open" ? await store.getRef(pull.base) : pull.baseSha!;
         const headSha = pull.state === "open" ? await store.getRef(pull.head) : pull.headSha!;
+        // before the comments: the job posts its comment first, so "done" never arrives without it
+        const review = await latestReview(auth, pull._id);
         const comments = await auth.c.comments.find({ pull: pull._id }).sort({ createdAt: 1 }).toArray();
         const name = await usernames(auth, comments.map((c) => c.author));
         const c = baseSha && headSha ? await compare(store, baseSha, headSha) : null;
@@ -282,7 +323,18 @@ export async function pullRoutes(
         }
         return json({
           pull: (await describe(auth, [pull]))[0],
-          comments: comments.map((x) => ({ id: x._id.toHexString(), author: name(x.author), body: x.body, createdAt: x.createdAt })),
+          comments: comments.map((x) => ({
+            id: x._id.toHexString(),
+            author: x.bot ? "ovc-ai" : name(x.author),
+            bot: x.bot === true,
+            body: x.body,
+            createdAt: x.createdAt,
+          })),
+          ai: {
+            ...aiSettings(repo.aiReview === true),
+            canRun: canWrite,
+            review,
+          },
           headSha,
           mergeable,
           conflicts,

@@ -8,6 +8,8 @@ import { childPath } from "@ovc/shared/core/util.ts";
 import { cloudConfigFromEnv, cloudProvider } from "./store/cloud.ts";
 import { fileDiffs } from "./store/diff.ts";
 import { fsProvider } from "./store/fs.ts";
+import { AiReviewer } from "./ai/job.ts";
+import { readAiConfig } from "./ai/providers.ts";
 import { pullRoutes } from "./pulls.ts";
 import {
   firstParentLog,
@@ -411,7 +413,10 @@ export function createServer(
   auth?: Auth,
   /** CI. Needs `auth`: runs belong to repositories and their members. */
   actions?: Actions,
+  /** The model that reviews pull requests; null = ovc-ai is off. */
+  aiConfig = readAiConfig(),
 ) {
+  const reviewer = auth && new AiReviewer(auth, provider, aiConfig);
   const server = Bun.serve({
     port,
     maxRequestBodySize: 128 * 1024 * 1024,
@@ -444,7 +449,7 @@ export function createServer(
       });
       const res = await authRoutes(auth, req, url, who, server, purge);
       if (res) return res;
-      const pulls = await pullRoutes(auth, provider, req, url, who);
+      const pulls = await pullRoutes(auth, provider, req, url, who, reviewer!);
       if (pulls) return pulls;
     }
 

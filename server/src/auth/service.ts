@@ -46,7 +46,7 @@ const TOKEN_PREFIX = "ovc_pat_";
 /** Usernames double as the first URL segment, so routes and web pages are reserved. */
 const RESERVED = new Set([
   "api", "auth", "tokens", "repos", "healthz", "settings", "login", "logout", "signup", "new", "dashboard", "repositories", "welcome", "install",
-  "orgs", "organizations",
+  "orgs", "organizations", "ovc-ai",
   "admin", "static", "_next", "favicon.ico", "robots.txt",
 ]);
 const USERNAME_RE = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
@@ -416,6 +416,7 @@ export class Auth {
       this.c.pulls.deleteMany({ repo: repo._id }),
       this.c.comments.deleteMany({ repo: repo._id }),
       this.c.counters.deleteMany({ _id: repo._id }),
+      this.c.reviews.deleteMany({ repo: repo._id }),
       this.c.tokens.updateMany({ "scopes.repo": id }, { $pull: { scopes: { repo: id } } }),
     ]);
     return id;

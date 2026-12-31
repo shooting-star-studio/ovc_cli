@@ -1,0 +1,194 @@
+/**
+ * ovc-ai against a fake model speaking both wire formats. The pull request part needs a real
+ * MongoDB + S3 and is skipped unless OVC_TEST_MONGO_URL is set.
+ */
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { MongoClient } from "mongodb";
+import { Repository } from "@ovc/shared/storage/repository.ts";
+import { push } from "@ovc/shared/storage/sync.ts";
+import { readAiConfig } from "../src/ai/providers.ts";
+import { renderDiff } from "../src/ai/reviewer.ts";
+import { isSensitive } from "../src/ai/tools.ts";
+import { Auth } from "../src/auth/service.ts";
+import { createServer } from "../src/index.ts";
+import { cloudProvider } from "../src/store/cloud.ts";
+
+test("off until a model and a key or base URL are set", () => {
+  expect(readAiConfig({})).toBeNull();
+  expect(readAiConfig({ OVC_AI_API_KEY: "k" })).toBeNull();
+  expect(readAiConfig({ OVC_AI_MODEL: "m" })).toBeNull();
+  expect(readAiConfig({ OVC_AI_PROVIDER: "nope", OVC_AI_MODEL: "m", OVC_AI_API_KEY: "k" })).toBeNull();
+  expect(readAiConfig({ OVC_AI_MODEL: "qwen3:8b", OVC_AI_BASE_URL: "http://localhost:11434/v1/" })).toEqual({
+    provider: "openai",
+    model: "qwen3:8b",
+    baseUrl: "http://localhost:11434/v1",
+    apiKey: undefined,
+  });
+  expect(readAiConfig({ OVC_AI_PROVIDER: "anthropic", OVC_AI_API_KEY: "k" })?.model).toBe("claude-opus-5-6");
+});
+
+test("credential files are withheld; unchanged stretches are skipped", () => {
+  for (const p of [".env", "a/.env.local", "key.pem", "x/id_rsa", "credentials.json"]) expect(isSensitive(p)).toBe(true);
+  for (const p of ["env.ts", "src/keys.ts", "README.md"]) expect(isSensitive(p)).toBe(false);
+  const same = Array.from({ length: 20 }, (_, i) => ({ type: "same" as const, text: `l${i + 1}` }));
+  const { text } = renderDiff([
+    { path: "a.ts", status: "MODIFIED", binary: false, truncated: 0, hunks: [...same, { type: "add", text: "new" }] },
+    { path: ".env", status: "ADDED", binary: false, truncated: 0, hunks: [{ type: "add", text: "SECRET=hunter2" }] },
+  ]);
+  expect(text).toContain("+   21 new");
+  expect(text).not.toContain("l10\n");
+  expect(text).not.toContain("hunter2");
+});
+
+/** Asks to read a file first, then submits one finding. */
+const seen: { path: string; body: any }[] = [];
+let failing = false;
+const model = Bun.serve({
+  port: 0,
+  async fetch(req) {
+    const body = (await req.json()) as any;
+    const path = new URL(req.url).pathname;
+    seen.push({ path, body });
+    if (failing) return new Response("bad key", { status: 401 });
+    const second = body.messages.some((m: any) => m.role === "tool" || (Array.isArray(m.content) && m.content.some((c: any) => c.type === "tool_result")));
+    const [name, input] = second
+      ? ["submit_review", { summary: "Adds b.", findings: [{ severity: "high", file: "b.txt", line: 1, problem: "It breaks.", suggestion: "Fix it." }] }]
+      : ["read_file", { path: "a.txt" }];
+    if (path.endsWith("/chat/completions")) {
+      return Response.json({
+        choices: [{ finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name, arguments: JSON.stringify(input) } }] } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      });
+    }
+    return Response.json({
+      id: "msg_1",
+      type: "message",
+      role: "assistant",
+      model: body.model,
+      content: [{ type: "tool_use", id: "c1", name, input }],
+      stop_reason: "tool_use",
+      usage: { input_tokens: 10, output_tokens: 5 },
+    });
+  },
+});
+afterAll(() => model.stop(true));
+
+const MONGO = process.env.OVC_TEST_MONGO_URL;
+const run = Date.now().toString(36);
+const dbName = `ovc_aitest_${run}`;
+const s3cfg = {
+  endpoint: process.env.OVC_TEST_S3_ENDPOINT ?? "http://127.0.0.1:9100",
+  bucket: process.env.OVC_TEST_S3_BUCKET ?? "ovc-objects-test",
+  accessKeyId: process.env.OVC_TEST_S3_KEY ?? "ovctest",
+  secretAccessKey: process.env.OVC_TEST_S3_SECRET ?? "ovctest-secret",
+};
+
+for (const provider of ["openai", "anthropic"] as const) {
+  describe.skipIf(!MONGO)(`ovc-ai on pull requests (${provider} format)`, () => {
+    let server: ReturnType<typeof createServer>;
+    let store: Awaited<ReturnType<typeof cloudProvider>>;
+    let base: string;
+    let dir: string;
+    const sid: Record<string, string> = {};
+    const at = "/repos/alice/demo";
+
+    const api = async (method: string, path: string, who = "alice", body?: unknown) => {
+      const headers = { Authorization: `Session ${sid[who]}`, "Content-Type": "application/json" };
+      const res = await fetch(base + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+      return { status: res.status, json: (await res.json().catch(() => null)) as any };
+    };
+    const reviewed = async (status: string) => {
+      for (let i = 0; i < 100; i++) {
+        const r = (await api("GET", `${at}/pulls/1`)).json;
+        if (r.ai.review?.status === status) return r;
+        await Bun.sleep(50);
+      }
+      throw new Error(`no review with status ${status}`);
+    };
+
+    beforeAll(async () => {
+      store = await cloudProvider({ mongoUrl: MONGO!, mongoDb: `${dbName}_${provider}`, s3: s3cfg, prefix: `aitest-${run}-${provider}/` });
+      const auth = await Auth.create(store.db, { signup: "open" });
+      server = createServer(tmpdir(), 0, false, store, auth, undefined, {
+        provider,
+        model: "fake-model",
+        apiKey: "test-key",
+        baseUrl: `http://localhost:${model.port}${provider === "openai" ? "/v1" : ""}`,
+      });
+      base = `http://localhost:${server.port}`;
+      for (const username of ["alice", "bob"]) {
+        const res = await fetch(`${base}/auth/signup`, {
+          method: "POST",
+          body: JSON.stringify({ username, email: `${username}@example.com`, password: "password-123" }),
+        });
+        sid[username] = ((await res.json()) as any).session.sid;
+      }
+      await api("POST", "/repos", "alice", { name: "demo" });
+      await api("POST", `${at}/members`, "alice", { username: "bob", role: "write" });
+      const token = (await api("POST", "/tokens", "alice", { name: "cli", scopes: [{ repo: "*", perm: "write" }] })).json.token;
+
+      dir = await mkdtemp(join(tmpdir(), "ovc-ai-"));
+      const repo = await Repository.init(dir);
+      process.env.OVC_TOKEN = token;
+      try {
+        await Bun.write(join(dir, "a.txt"), "one\n");
+        await repo.add(["."]);
+        await repo.commit("first");
+        await push(repo, `${base}/alice/demo`, "main");
+        await repo.checkout("feature", true);
+        await Bun.write(join(dir, "b.txt"), "two\n");
+        await repo.add(["."]);
+        await repo.commit("add b");
+        await push(repo, `${base}/alice/demo`, "feature");
+      } finally {
+        delete process.env.OVC_TOKEN;
+      }
+    }, 30_000);
+
+    afterAll(async () => {
+      server.stop(true);
+      const mongo = await new MongoClient(MONGO!).connect();
+      await mongo.db(`${dbName}_${provider}`).dropDatabase();
+      await mongo.close();
+      await rm(dir, { recursive: true, force: true });
+      await store.close?.();
+    });
+
+    test("off by default: nothing is sent; only an owner can turn it on", async () => {
+      seen.length = 0;
+      failing = false;
+      expect((await api("POST", `${at}/pulls`, "alice", { title: "Add b", base: "main", head: "feature" })).status).toBe(201);
+      await Bun.sleep(200);
+      expect(seen).toHaveLength(0);
+      expect((await api("POST", `${at}/pulls/1/review`)).status).toBe(400);
+      expect((await api("PUT", `${at}/ovc-ai`, "bob", { enabled: true })).status).toBe(403);
+      expect((await api("PUT", `${at}/ovc-ai`, "alice", { enabled: true })).json).toMatchObject({ enabled: true, configured: true });
+    });
+
+    test("review reads a file, then comments as ovc-ai", async () => {
+      expect((await api("POST", `${at}/pulls/1/review`, "bob")).status).toBe(202);
+      const r = await reviewed("done");
+      expect(r.comments).toHaveLength(1);
+      expect(r.comments[0]).toMatchObject({ author: "ovc-ai", bot: true });
+      expect(r.comments[0].body).toContain("`b.txt:1`");
+      expect(seen).toHaveLength(2);
+      expect(JSON.stringify(seen[1]!.body.messages)).toContain("1: one");
+    });
+
+    test("a provider error is shown, and the pull request still opens", async () => {
+      failing = true;
+      await api("PATCH", `${at}/pulls/1`, "alice", { state: "closed" });
+      expect((await api("POST", `${at}/pulls`, "alice", { title: "Again", base: "main", head: "feature" })).status).toBe(201);
+      let r: any;
+      for (let i = 0; i < 100 && r?.ai.review?.status !== "error"; i++) {
+        await Bun.sleep(50);
+        r = (await api("GET", `${at}/pulls/2`)).json;
+      }
+      expect(r.ai.review.error).toContain("401");
+      expect(r.comments).toHaveLength(0);
+    });
+  });
+}

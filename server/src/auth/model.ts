@@ -62,6 +62,8 @@ export type RepoDoc = {
   nameKey: string;
   defaultBranch: string;
   createdAt: Date;
+  /** ovc-ai reviews this repository's pull requests; code is sent to the configured model */
+  aiReview?: boolean;
 };
 
 export type MemberDoc = { _id: { repo: ObjectId; user: ObjectId }; role: Role; addedAt: Date };
@@ -96,7 +98,20 @@ export type PullDoc = {
   baseSha?: string;
   headSha?: string;
 };
-export type CommentDoc = { _id: ObjectId; repo: ObjectId; pull: ObjectId; author: ObjectId; body: string; createdAt: Date };
+export type CommentDoc = { _id: ObjectId; repo: ObjectId; pull: ObjectId; author: ObjectId; body: string; createdAt: Date; bot?: boolean };
+/** One ovc-ai review of a pull request at one head commit. */
+export type ReviewDoc = {
+  _id?: ObjectId;
+  repo: ObjectId;
+  pull: ObjectId;
+  headSha: string;
+  status: "running" | "done" | "error";
+  startedAt: Date;
+  finishedAt?: Date;
+  error?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+};
 /** Last pull request number given out in repository `_id`. */
 export type CounterDoc = { _id: ObjectId; seq: number };
 
@@ -117,6 +132,7 @@ export const collections = (db: Db) => ({
   pulls: db.collection<PullDoc>("pull_requests"),
   comments: db.collection<CommentDoc>("pull_comments"),
   counters: db.collection<CounterDoc>("pull_counters"),
+  reviews: db.collection<ReviewDoc>("pull_reviews"),
 });
 export type Collections = ReturnType<typeof collections>;
 
@@ -141,5 +157,7 @@ export async function ensureIndexes(db: Db) {
     c.pulls.createIndex({ repo: 1, base: 1, head: 1 }, { unique: true, partialFilterExpression: { state: "open" } }),
     c.comments.createIndex({ pull: 1, createdAt: 1 }),
     c.comments.createIndex({ repo: 1 }),
+    c.reviews.createIndex({ pull: 1, headSha: 1 }, { unique: true }),
+    c.reviews.createIndex({ repo: 1 }),
   ]);
 }

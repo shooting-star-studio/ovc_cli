@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@actions/expressions": "^0.3.62",
+    "@anthropic-ai/sdk": "^1.25.0",
     "@ovc/shared": "workspace:*",
     "mongodb": "^6"
   }

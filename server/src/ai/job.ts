@@ -1,0 +1,104 @@
+// Runs ovc-ai on a pull request in the background and posts what it finds as a comment.
+
+import { MongoServerError, ObjectId } from "mongodb";
+import { fileDiffs } from "../store/diff.ts";
+import { readCommit } from "../store/history.ts";
+import { mergeBase } from "@ovc/shared/core/merge.ts";
+import type { PullDoc, RepoDoc } from "../auth/model.ts";
+import type { Auth } from "../auth/service.ts";
+import type { StoreProvider } from "../store/types.ts";
+import type { AiConfig } from "./providers.ts";
+import { review, type Review } from "./reviewer.ts";
+
+/** Comments by ovc-ai carry no user: this id stands in for one. */
+const BOT_ID = new ObjectId("000000000000000000000000");
+/** A review still "running" after this was lost with its process and may be started again. */
+const STALE_MS = 30 * 60_000;
+const MAX_PARALLEL = 2;
+
+const ORDER = { high: 0, medium: 1, low: 2 };
+const LABEL = { high: "Nghiêm trọng / High", medium: "Trung bình / Medium", low: "Nhẹ / Low" };
+
+export function commentBody(r: Review, headSha: string, model: string): string {
+  const findings = [...r.findings].sort((a, b) => ORDER[a.severity] - ORDER[b.severity]);
+  const list = findings.map(
+    (f) => `### ${LABEL[f.severity]}: \`${f.file}${f.line ? `:${f.line}` : ""}\`\n\n${f.problem}${f.suggestion ? `\n\n**Fix:** ${f.suggestion}` : ""}`,
+  );
+  return [
+    "## ovc-ai review",
+    r.summary,
+    ...(list.length ? list : ["**No problems found.**"]),
+    ...(r.truncated ? ["Part of the diff was too large to include."] : []),
+    `Commit \`${headSha.slice(0, 7)}\`, model \`${model}\`. AI reviews can be wrong: check before acting.`,
+  ].join("\n\n");
+}
+
+export class AiReviewer {
+  private running = 0;
+  private queue: (() => void)[] = [];
+
+  constructor(
+    private auth: Auth,
+    private provider: StoreProvider,
+    readonly config: AiConfig | null,
+  ) {}
+
+  /** Claims the review of `pull` at its current head; false when one is already running. */
+  async start(repo: RepoDoc, pull: PullDoc): Promise<boolean> {
+    const config = this.config;
+    if (!config) return false;
+    const store = await this.provider.open(repo._id.toHexString());
+    const [base, head] = [await store.getRef(pull.base), await store.getRef(pull.head)];
+    if (!base || !head) return false;
+    const key = { pull: pull._id, headSha: head };
+    try {
+      await this.auth.c.reviews.updateOne(
+        { ...key, $or: [{ status: { $ne: "running" } }, { startedAt: { $lt: new Date(Date.now() - STALE_MS) } }] },
+        { $set: { status: "running", startedAt: new Date(), repo: repo._id }, $unset: { error: "" } },
+        { upsert: true },
+      );
+    } catch (e) {
+      if (e instanceof MongoServerError && e.code === 11000) return false; // already running
+      throw e;
+    }
+
+    void this.slot(async () => {
+      await this.auth.c.reviews.updateOne(key, { $set: { startedAt: new Date() } });
+      const load = (h: string) => readCommit(store, h);
+      const ancestor = await mergeBase(base, head, load);
+      const treeHash = (await load(head)).treeHash;
+      const { files } = await fileDiffs(store, ancestor && (await load(ancestor)).treeHash, treeHash);
+      if (!files.length) throw new Error("there are no changes to review");
+      const result = await review(config, { title: pull.title, body: pull.body, files, store, treeHash });
+      // the repository or pull request may be gone by now
+      if (!(await this.auth.c.pulls.findOne({ _id: pull._id }))) return;
+      await this.auth.c.comments.insertOne({
+        _id: new ObjectId(),
+        repo: repo._id,
+        pull: pull._id,
+        author: BOT_ID,
+        bot: true,
+        body: commentBody(result, head, config.model),
+        createdAt: new Date(),
+      });
+      const { inputTokens, outputTokens } = result;
+      await this.auth.c.reviews.updateOne(key, { $set: { status: "done", finishedAt: new Date(), inputTokens, outputTokens } });
+    }).catch(async (e) => {
+      console.error(`ovc-ai review of ${repo.owner}/${repo.name}#${pull.number} failed:`, e);
+      const error = String((e as Error).message ?? e).slice(0, 500);
+      await this.auth.c.reviews.updateOne(key, { $set: { status: "error", error, finishedAt: new Date() } }).catch(() => {});
+    });
+    return true;
+  }
+
+  private async slot(work: () => Promise<void>) {
+    while (this.running >= MAX_PARALLEL) await new Promise<void>((r) => this.queue.push(r));
+    this.running++;
+    try {
+      await work();
+    } finally {
+      this.running--;
+      this.queue.shift()?.();
+    }
+  }
+}
