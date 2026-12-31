@@ -1,4 +1,5 @@
 import { Badge } from "@/components/ui/badge";
+import Link from "next/link";
 import type { ChangesetDiff, DiffStatus } from "@/lib/types";
 
 const LETTER: Record<DiffStatus, [string, string]> = {
@@ -22,7 +23,8 @@ function Blocks({ a, d }: { a: number; d: number }) {
   );
 }
 
-export function ChangedFiles({ diff, href }: { diff: ChangesetDiff; href: (i: number) => string }) {
+/** The changed files with their line counts; each row opens `href(path)`, and `current` is highlighted. */
+export function ChangedFiles({ diff, href, current }: { diff: ChangesetDiff; href: (path: string) => string; current?: string }) {
   const { summary, files, changeset } = diff;
   // the diff reports a rename as delete + add; the changeset records it as a rename
   const renames = (changeset.fileChanges ?? []).filter((f) => f.status === "R" && f.oldPath);
@@ -41,10 +43,8 @@ export function ChangedFiles({ diff, href }: { diff: ChangesetDiff; href: (i: nu
         ))}
       </div>
       <div className="files">
-        {files.map((f, i) => (
-          // a plain anchor: these are #file-N jumps on the same page, and next/link with
-          // scroll={false} suppressed the scroll, so clicking a file did nothing
-          <a key={f.path} href={href(i)}>
+        {files.map((f) => (
+          <Link key={f.path} href={href(f.path)} aria-current={f.path === current ? "page" : undefined}>
             <span className="st" style={{ color: LETTER[f.status][1] }} title={f.status.toLowerCase().replace("_", " ")}>
               {LETTER[f.status][0]}
             </span>
@@ -54,7 +54,7 @@ export function ChangedFiles({ diff, href }: { diff: ChangesetDiff; href: (i: nu
               <span style={{ color: "var(--r)" }}>−{f.deletions}</span>
               <Blocks a={f.additions} d={f.deletions} />
             </span>
-          </a>
+          </Link>
         ))}
         {files.length === 0 && <p className="note">No files changed in this changeset.</p>}
       </div>

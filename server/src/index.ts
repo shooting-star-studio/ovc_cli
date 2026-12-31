@@ -132,7 +132,11 @@ async function diff({ store: open, url }: Ctx) {
   const parentTree = await parentTreeOf(store, commit);
   const loader = treeLoader(store);
 
-  const changes = await diffTrees(parentTree, commit.treeHash, loader);
+  // `path` asks for one file: only it is read, and it may use the whole response's line budget
+  const only = url.searchParams.get("path");
+  const all = await diffTrees(parentTree, commit.treeHash, loader);
+  const changes = only === null ? all : all.filter((c) => c.path === only);
+  const fileLines = only === null ? MAX_DIFF_FILE_LINES : MAX_DIFF_RESPONSE_LINES;
   // A few files at a time, and the response capped: a changeset touching hundreds of files would
   // otherwise hold every blob and every line in memory at once and OOM the pod. Blobs within a
   // batch are read in parallel, since reading them one by one made big diffs take over 10s.
@@ -153,7 +157,7 @@ async function diff({ store: open, url }: Ctx) {
       const { oldBlobHash, newBlobHash, oldText, newText } = blobs[j]!;
       const binary = oldText === null || newText === null;
       const hunks = binary ? [] : computeLineDiff(oldText, newText);
-      const shown = hunks.slice(0, Math.max(0, Math.min(MAX_DIFF_FILE_LINES, linesLeft)));
+      const shown = hunks.slice(0, Math.max(0, Math.min(fileLines, linesLeft)));
       linesLeft -= shown.length;
       files.push({
         path: c.path,

@@ -118,6 +118,8 @@ function toChangeset(c: WireCommit): Changeset {
 
 /** Lines of one file's diff shown at most; the rest is counted as truncated. */
 const MAX_DIFF_LINES = 3000;
+/** The same, when one file is opened on its own. Matches the API's cap for a single-file diff. */
+const MAX_FILE_DIFF_LINES = 20_000;
 /** Files above this are not rendered in the file browser. */
 const MAX_BLOB_BYTES = 1024 * 1024;
 
@@ -204,14 +206,17 @@ export const api = {
     };
   },
 
-  async diff(owner: string, repo: string, rev: string): Promise<ChangesetDiff> {
-    const r = await apiGet<DiffReply>(`/${repoPath(owner, repo)}/api/diff?commit=${seg(rev)}`);
+  /** A changeset's diff against its first parent; with `path`, only that file's, shown in full. */
+  async diff(owner: string, repo: string, rev: string, path?: string): Promise<ChangesetDiff> {
+    const only = path === undefined ? "" : `&path=${seg(path)}`;
+    const r = await apiGet<DiffReply>(`/${repoPath(owner, repo)}/api/diff?commit=${seg(rev)}${only}`);
+    const max = path === undefined ? MAX_DIFF_LINES : MAX_FILE_DIFF_LINES;
     return {
       changeset: toChangeset(r.commit),
       summary: r.summary,
       files: r.files.map((f) => {
         const binary = f.binary || f.hunks.some((h) => looksBinary(h.text));
-        const shown = binary ? [] : f.hunks.slice(0, MAX_DIFF_LINES);
+        const shown = binary ? [] : f.hunks.slice(0, max);
         return {
           path: f.path,
           status: f.status,
