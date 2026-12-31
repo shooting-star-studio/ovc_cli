@@ -45,7 +45,8 @@ answers `{"ok":true}` without calling the API, for Kubernetes probes.
 |---|---|---|
 | `OVC_API_INTERNAL_URL` | `http://localhost:3000` | Where the server reaches `ovc api`, e.g. `http://ovc-api:3000` in the cluster. Never sent to the browser. |
 | `OVC_PROXY_SECRET` | unset | Shared secret sent as `X-OVC-Proxy-Secret` on every API call. Must equal the API's `OVC_PROXY_SECRET`; when the API has one set, it ignores `Authorization: Session` without it. Keep it in a Secret, not in the image. |
-| `OVC_INSTALL_URL` | `https://ovc.shootingstarslab.tech` | Domain shown in the install, `ovc login …` and `ovc clone …` hints. |
+| `OVC_PUBLIC_API_URL` | `https://ovc-api.shootingstarslab.tech` | API URL shown in the `ovc login …` / `ovc clone …` hints, e.g. `https://ovc-api-dev.shootingstarslab.tech`. |
+| `OVC_INSTALL_URL` | `https://ovc.shootingstarslab.tech` | Domain shown in the install hints. |
 | `OVC_API_MOCK` | unset | `1` serves every API call from the in-memory fixtures in `lib/mock.ts`. The mock also honours `OVC_PROXY_SECRET`, and `OVC_SIGNUP=closed` to try the closed-signup error. |
 | `OVC_COOKIE_SECURE` | `Secure` in production | `0` drops the `Secure` flag, for a production build served over plain http on a non-localhost host. |
 | `PORT`, `HOSTNAME` | `3000`, `0.0.0.0` (image) | Standard Next.js standalone server settings. |
