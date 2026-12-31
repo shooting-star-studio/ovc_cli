@@ -23,7 +23,8 @@ export function Shell({ me, repos, orgs, children }: { me: User; repos: Repo[]; 
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) {
+      // autofill sends keydown events without a key
+      if (e.key?.toLowerCase() === "k" && (e.metaKey || e.ctrlKey)) {
         e.preventDefault();
         setSearch(true);
       }
