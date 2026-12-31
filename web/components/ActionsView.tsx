@@ -174,7 +174,7 @@ export function ActionsView({ base, role }: { base: string; role: string }) {
             </div>
             {!data.enabled && (
               <p className="dim sm">
-                Actions is off. Enabling it lets the workflows in <code>.github/workflows</code> run code on the server&apos;s runners.
+                Actions is off. Enabling it lets the workflows in <code>.ovc/workflows</code> run code on the server&apos;s runners.
                 {role !== "owner" && " Only an owner can turn it on."}
               </p>
             )}

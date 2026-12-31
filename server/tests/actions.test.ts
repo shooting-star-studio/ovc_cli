@@ -155,7 +155,7 @@ describe.skipIf(!MONGO)("actions server", () => {
     expect((await api(`${repo}/api/actions/enable`, { headers: owner, body: { enabled: true } })).status).toBe(200);
 
     const r = await Repository.init(dir);
-    await Bun.write(join(dir, ".github/workflows/ci.yml"), WORKFLOW);
+    await Bun.write(join(dir, ".ovc/workflows/ci.yml"), WORKFLOW);
     await Bun.write(join(dir, "hello.txt"), "hello");
     await r.add(["."]);
     await r.commit("ci");
@@ -173,7 +173,7 @@ describe.skipIf(!MONGO)("actions server", () => {
     const archive = await api(`${first.at}/source.tar.gz`);
     const tar = new TextDecoder().decode(Bun.gunzipSync(new Uint8Array(archive.bytes)));
     expect(tar).toContain("hello.txt");
-    expect(tar).toContain(".github/workflows/ci.yml");
+    expect(tar).toContain(".ovc/workflows/ci.yml");
     await actions.jobs.updateOne({ secret: first.at.split("/")[2] }, { $set: { status: "completed" } });
     expect((await api(`${first.at}/source.tar.gz`)).status).toBe(404);
     expect((await claim()).json.jobId).toBeDefined(); // the second matrix job
@@ -194,7 +194,7 @@ describe.skipIf(!MONGO)("actions server", () => {
 
   test("a failed matrix job cancels its siblings and runs failure()", async () => {
     const repo = `/ci${run}/app`;
-    const started = await api(`${repo}/api/actions/dispatch`, { token: token_, body: { workflow: ".github/workflows/ci.yml" } });
+    const started = await api(`${repo}/api/actions/dispatch`, { token: token_, body: { workflow: ".ovc/workflows/ci.yml" } });
     expect(started.status).toBe(201);
     await work("failed");
     const rescue = await work("succeeded");
@@ -209,7 +209,7 @@ describe.skipIf(!MONGO)("actions server", () => {
       fetch(`${base}/repos/ci${run}/app/${path}`, { method: "PUT", headers: owner, body: JSON.stringify({ value }) });
     expect((await put("secrets/Api_Key", "s3cret")).status).toBe(200);
     expect((await put("variables/REGION", "vn")).status).toBe(200);
-    await api(`/ci${run}/app/api/actions/dispatch`, { token: token_, body: { workflow: ".github/workflows/ci.yml" } });
+    await api(`/ci${run}/app/api/actions/dispatch`, { token: token_, body: { workflow: ".ovc/workflows/ci.yml" } });
     const { job } = await work("succeeded");
     expect(job.variables.Api_Key).toEqual({ value: "s3cret", isSecret: true });
     expect(job.contextData.vars).toEqual({ t: 2, d: [{ k: "REGION", v: "vn" }] });
