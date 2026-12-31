@@ -163,6 +163,7 @@ export default async function PullPage({ params, searchParams }: Props) {
               canMerge={d.canMerge}
               canClose={d.canClose}
               checks={d.checks && <Checks root={root} checks={d.checks} />}
+              blocked={(d.checks?.blocked.length ?? 0) > 0}
             />
           </div>
           <aside className="prside">

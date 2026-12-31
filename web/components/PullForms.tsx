@@ -87,6 +87,7 @@ export function PullActions({
   canMerge,
   canClose,
   checks,
+  blocked,
 }: {
   owner: string;
   repo: string;
@@ -101,6 +102,8 @@ export function PullActions({
   canClose: boolean;
   /** the CI jobs, shown at the top of the merge box */
   checks?: React.ReactNode;
+  /** a related CI job is not green yet: the server refuses the merge */
+  blocked?: boolean;
 }) {
   const router = useRouter();
   const [comment, setComment] = useState("");
@@ -127,7 +130,7 @@ export function PullActions({
       {error && <p className="err" role="alert">{error}</p>}
       {state !== "open" && checks && <div className="mergebox">{checks}</div>}
       {state === "open" && (
-        <div className={`mergebox ${mergeable === "clean" ? "ok" : mergeable === "conflicts" ? "bad" : ""}`}>
+        <div className={`mergebox ${mergeable === "conflicts" ? "bad" : mergeable === "clean" && !blocked ? "ok" : ""}`}>
           {checks}
           <section>
             {mergeable === "clean" && (
@@ -154,13 +157,14 @@ export function PullActions({
                 <div className="row">
                   <Button
                     variant="fill"
-                    disabled={busy !== null}
+                    disabled={busy !== null || blocked}
                     onClick={() => {
                       if (confirm(`Merge ${head} into ${base}?`)) run("merge", () => request("POST", `${path}/merge`, { head: headSha }));
                     }}
                   >
                     {busy === "merge" ? "Merging…" : "Merge pull request"}
                   </Button>
+                  {blocked && <small>Merging is blocked until every check is successful.</small>}
                 </div>
               ) : (
                 <small>Only people with write access can merge.</small>

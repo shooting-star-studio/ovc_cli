@@ -354,7 +354,7 @@ export async function pullRoutes(
         }
         // the pull request still opens if CI's records can't be read
         const checks = actions && headSha
-          ? await actions.checks(repo._id.toHexString(), store, headSha).catch((e) => (console.error("reading checks failed:", e), null))
+          ? await actions.checks(repo._id.toHexString(), store, headSha, pull.head, c?.files.map((f) => f.path) ?? []).catch((e) => (console.error("reading checks failed:", e), null))
           : null;
         return json({
           assignees: (pull.assignees ?? []).map(name),
@@ -434,6 +434,12 @@ export async function pullRoutes(
         // never merge commits the person didn't see
         if (b.head !== headSha) throw new HttpError(409, `${pull.head} has new commits; review them and merge again`);
         if (await hasAncestor(store, baseSha, headSha)) throw new HttpError(400, `${pull.base} already has every commit of ${pull.head}`);
+        // unlike the page, this does not carry on when CI's records can't be read
+        if (actions) {
+          const paths = (await compare(store, baseSha, headSha)).files.map((f) => f.path);
+          const { blocked } = await actions.checks(repo._id.toHexString(), store, headSha, pull.head, paths);
+          if (blocked.length) throw new HttpError(409, `checks have not passed: ${blocked.join(", ")}`);
+        }
         const mergeCommit = await mergeBranches(
           store,
           { name: pull.base, commit: baseSha },

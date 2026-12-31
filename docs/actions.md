@@ -18,6 +18,7 @@ Workflow viết cho GitHub, đặt trong `.ovc/workflows/`, chạy bằng **runn
 - `actions/checkout`: được thay bằng bước tải file của commit. Chỉ hỗ trợ input `path`.
 - Hủy run, chạy lại.
 - Trang của một run vẽ các job thành sơ đồ theo `needs`. Run thất bại có báo cáo Markdown ở dưới (chép hoặc tải file `.md`).
+- Pull request chỉ merge được khi mọi job liên quan của commit đầu nhánh đã xanh (hoặc skipped): các run đã có của commit đó, cộng workflow `on: push` khớp nhánh và file thay đổi mà chưa chạy (chạy tay ở tab Actions). Tắt Actions thì không chặn.
 - `secrets.*` và `vars.*`: đặt ở **Settings → Secrets and variables**. Giá trị secret được che trong log.
 
 ## Chưa dùng được
