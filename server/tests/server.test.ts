@@ -84,6 +84,14 @@ test("diff API caps lines per file and per changeset, and flags binary files", a
       expect(f.hunks.length + f.truncated).toBe(5000);
     }
     expect(texts.reduce((n: number, f: any) => n + f.hunks.length, 0)).toBe(20000);
+
+    // one file asked for by path: only it comes back, past the per-file cap of a full diff
+    const one: any = await fetch(`http://localhost:${server.port}/api/diff?commit=${hash}&path=f7.txt`).then((r) => r.json());
+    expect(one.files.map((f: any) => f.path)).toEqual(["f7.txt"]);
+    expect(one.files[0].hunks.length).toBe(5000);
+    expect(one.files[0].truncated).toBe(0);
+    const none: any = await fetch(`http://localhost:${server.port}/api/diff?commit=${hash}&path=nope.txt`).then((r) => r.json());
+    expect(none.files).toEqual([]);
   } finally {
     server.stop();
     await rm(dir, { recursive: true, force: true });
