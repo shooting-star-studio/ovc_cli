@@ -1,5 +1,4 @@
 import { Badge } from "@/components/ui/badge";
-import Link from "next/link";
 import type { ChangesetDiff, DiffStatus } from "@/lib/types";
 
 const LETTER: Record<DiffStatus, [string, string]> = {
@@ -43,7 +42,9 @@ export function ChangedFiles({ diff, href }: { diff: ChangesetDiff; href: (i: nu
       </div>
       <div className="files">
         {files.map((f, i) => (
-          <Link key={f.path} href={href(i)} scroll={false}>
+          // a plain anchor: these are #file-N jumps on the same page, and next/link with
+          // scroll={false} suppressed the scroll, so clicking a file did nothing
+          <a key={f.path} href={href(i)}>
             <span className="st" style={{ color: LETTER[f.status][1] }} title={f.status.toLowerCase().replace("_", " ")}>
               {LETTER[f.status][0]}
             </span>
@@ -53,7 +54,7 @@ export function ChangedFiles({ diff, href }: { diff: ChangesetDiff; href: (i: nu
               <span style={{ color: "var(--r)" }}>−{f.deletions}</span>
               <Blocks a={f.additions} d={f.deletions} />
             </span>
-          </Link>
+          </a>
         ))}
         {files.length === 0 && <p className="note">No files changed in this changeset.</p>}
       </div>
