@@ -36,6 +36,7 @@ export function Shell({ me, repos, orgs, children }: { me: User; repos: Repo[]; 
   const crumbs =
     path === "/dashboard" ? ["Dashboard"]
     : path === "/repositories" ? ["Repositories"]
+    : path === "/organizations" ? ["Organizations"]
     : path === "/organizations/new" ? ["New organization"]
     : segs[0] === "orgs" ? segs.slice(1, 3)
     : segs.slice(0, 3);
@@ -68,9 +69,25 @@ export function Shell({ me, repos, orgs, children }: { me: User; repos: Repo[]; 
             );
           })}
         </span>
-        <Link className="ib allrepos" href="/repositories" aria-label="All repositories" title="All repositories (⌘K to search)" aria-current={path === "/repositories" ? "page" : undefined}>
-          <GoRepo />
-        </Link>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger className="ib allrepos" aria-current={path === "/repositories" || path === "/organizations" ? "page" : undefined} aria-label="Repositories and organizations" title="Repositories and organizations (⌘K to search)">
+            <GoRepo />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent className="dd">
+            <DropdownMenuItem asChild>
+              <Link href="/repositories">
+                <Icon name="repo" />
+                Your repositories
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link href="/organizations">
+                <Icon name="org" />
+                Your organizations
+              </Link>
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger className="me" aria-label={`Account: ${me.username}`}>
             <Av name={me.username} />
