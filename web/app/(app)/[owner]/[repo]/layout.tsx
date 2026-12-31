@@ -18,6 +18,7 @@ export default async function RepoLayout({
   const repo = await api.repo(owner, name);
   const list = await api.changesets(owner, name, { branch: repo.defaultBranch, limit: 500 });
   const base = `/${repo.owner}/${repo.name}`;
+  const pulls = (await api.pulls(owner, name, "open")).counts.open;
   return (
     <>
       <div className="rhead rise" style={vars({ "--c": colorOf(`${repo.owner}/${repo.name}`) })}>
@@ -45,7 +46,7 @@ export default async function RepoLayout({
           {list.head && <CloneButton url={`${publicApiUrl()}/${repo.owner}/${repo.name}`} />}
         </div>
       </div>
-      <RepoTabs base={base} changesets={list.more ? "500+" : String(list.changesets.length)} branches={list.branches.length} />
+      <RepoTabs base={base} changesets={list.more ? "500+" : String(list.changesets.length)} branches={list.branches.length} pulls={pulls} />
       {children}
     </>
   );

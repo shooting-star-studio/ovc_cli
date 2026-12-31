@@ -84,6 +84,42 @@ export interface Variable extends Secret {
   value: string;
 }
 
+export type PullState = "open" | "closed" | "merged";
+
+/** A pull request: merge branch `head` into branch `base`. */
+export interface Pull {
+  number: number;
+  title: string;
+  body: string;
+  base: string;
+  head: string;
+  state: PullState;
+  author: string;
+  createdAt: string;
+  closedAt: string | null;
+  mergedAt: string | null;
+  mergedBy: string | null;
+  mergeCommit: string | null;
+}
+
+export interface PullComment {
+  id: string;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface PullConflict {
+  path: string;
+  kind: string;
+}
+
+/** GET /repos/:owner/:repo/pulls?state=open|closed (closed includes merged). */
+export interface PullList {
+  pulls: Pull[];
+  counts: { open: number; closed: number };
+}
+
 export type OrgRole = "member" | "owner";
 /** What every organization member gets on all of its repositories. */
 export type BaseRole = "none" | "read" | "write";

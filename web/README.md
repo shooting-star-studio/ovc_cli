@@ -118,6 +118,14 @@ The form offers 7 / 30 / 90 days or no expiry.
 | `PUT /repos/:owner/:repo/variables/:name {value}` | `200 {name, value}` (adds or replaces) |
 | `DELETE /repos/:owner/:repo/variables/:name` | `200 {ok: true}` |
 | (secrets and variables) | owner and web session only; names ignore case, like GitHub's, and keep the spelling last saved; values up to 48 KB |
+| `GET /repos/:owner/:repo/compare?base=&head=` | `{ahead, commits, files, summary, conflicts: [{path, kind}]}`: what `head` would bring into `base` |
+| `GET /repos/:owner/:repo/pulls?state=open\|closed` | `{pulls, counts: {open, closed}}`; closed includes merged |
+| `POST /repos/:owner/:repo/pulls {title, body?, base, head}` | `201` the pull request; 400 nothing to merge, 409 one is already open |
+| `GET /repos/:owner/:repo/pulls/:number` | `{pull, comments, commits, files, summary, mergeable, conflicts, headSha, canMerge, canClose}` |
+| `PATCH /repos/:owner/:repo/pulls/:number {state}` | close or reopen (writer or author) |
+| `POST /repos/:owner/:repo/pulls/:number/comments {body}` | `201 {id}` |
+| `POST /repos/:owner/:repo/pulls/:number/merge {head}` | `200 {commit}` (writer); `head` is the reviewed `headSha`; 409 conflicts or new commits |
+| (pull requests) | read access may view, open and comment; changes need a web session |
 | `GET /orgs` | `{orgs: [{id, name, displayName, baseRole, createdAt, role}]}`: the caller's organizations; `role` is `member` or `owner` |
 | `POST /orgs {name, displayName?}` | `201` the organization, caller as owner; 400 invalid, 409 when a user or organization has the name |
 | `GET /orgs/:org` | the organization; 404 unless the caller is a member |

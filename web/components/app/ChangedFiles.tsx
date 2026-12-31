@@ -23,10 +23,11 @@ function Blocks({ a, d }: { a: number; d: number }) {
   );
 }
 
-export function ChangedFiles({ diff, href }: { diff: ChangesetDiff; href: (i: number) => string }) {
+/** `changeset` is absent for a comparison of branches, which has no single one. */
+export function ChangedFiles({ diff, href }: { diff: Omit<ChangesetDiff, "changeset"> & Partial<Pick<ChangesetDiff, "changeset">>; href: (i: number) => string }) {
   const { summary, files, changeset } = diff;
   // the diff reports a rename as delete + add; the changeset records it as a rename
-  const renames = (changeset.fileChanges ?? []).filter((f) => f.status === "R" && f.oldPath);
+  const renames = (changeset?.fileChanges ?? []).filter((f) => f.status === "R" && f.oldPath);
   return (
     <>
       <div className="sum" style={{ padding: "0 22px 16px" }}>
@@ -55,7 +56,7 @@ export function ChangedFiles({ diff, href }: { diff: ChangesetDiff; href: (i: nu
             </span>
           </Link>
         ))}
-        {files.length === 0 && <p className="note">No files changed in this changeset.</p>}
+        {files.length === 0 && <p className="note">No files changed.</p>}
       </div>
     </>
   );
