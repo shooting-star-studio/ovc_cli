@@ -60,6 +60,8 @@ const MAX_DIFF_FILE_LINES = 3000;
 const MAX_DIFF_RESPONSE_LINES = 20_000;
 /** Blobs above this are not line-diffed. */
 const MAX_DIFF_BLOB_BYTES = 1024 * 1024;
+/** Files whose blobs are read concurrently. */
+const DIFF_READ_BATCH = 8;
 
 /** A blob's text for diffing: "" when absent, null when binary or too large to diff. */
 async function readDiffText(store: RepoStore, blobHash: string | null): Promise<string | null> {
@@ -131,29 +133,40 @@ async function diff({ store: open, url }: Ctx) {
   const loader = treeLoader(store);
 
   const changes = await diffTrees(parentTree, commit.treeHash, loader);
-  // One file at a time, and the response capped: a changeset touching hundreds of files would
-  // otherwise hold every blob and every line in memory at once and OOM the pod.
+  // A few files at a time, and the response capped: a changeset touching hundreds of files would
+  // otherwise hold every blob and every line in memory at once and OOM the pod. Blobs within a
+  // batch are read in parallel, since reading them one by one made big diffs take over 10s.
+  const read = async (path: string) => {
+    const [oldBlobHash, newBlobHash] = await Promise.all([
+      findBlobHash(parentTree, path, loader),
+      findBlobHash(commit.treeHash, path, loader),
+    ]);
+    const [oldText, newText] = await Promise.all([readDiffText(store, oldBlobHash), readDiffText(store, newBlobHash)]);
+    return { oldBlobHash, newBlobHash, oldText, newText };
+  };
   const files = [];
   let linesLeft = MAX_DIFF_RESPONSE_LINES;
-  for (const c of changes) {
-    const oldBlobHash = await findBlobHash(parentTree, c.path, loader);
-    const newBlobHash = await findBlobHash(commit.treeHash, c.path, loader);
-    const [oldText, newText] = [await readDiffText(store, oldBlobHash), await readDiffText(store, newBlobHash)];
-    const binary = oldText === null || newText === null;
-    const hunks = binary ? [] : computeLineDiff(oldText, newText);
-    const shown = hunks.slice(0, Math.max(0, Math.min(MAX_DIFF_FILE_LINES, linesLeft)));
-    linesLeft -= shown.length;
-    files.push({
-      path: c.path,
-      status: c.status,
-      oldBlobHash,
-      newBlobHash,
-      additions: hunks.filter((h) => h.type === "add").length,
-      deletions: hunks.filter((h) => h.type === "del").length,
-      binary,
-      truncated: hunks.length - shown.length,
-      hunks: shown,
-    });
+  for (let i = 0; i < changes.length; i += DIFF_READ_BATCH) {
+    const batch = changes.slice(i, i + DIFF_READ_BATCH);
+    const blobs = await Promise.all(batch.map((c) => read(c.path)));
+    for (const [j, c] of batch.entries()) {
+      const { oldBlobHash, newBlobHash, oldText, newText } = blobs[j]!;
+      const binary = oldText === null || newText === null;
+      const hunks = binary ? [] : computeLineDiff(oldText, newText);
+      const shown = hunks.slice(0, Math.max(0, Math.min(MAX_DIFF_FILE_LINES, linesLeft)));
+      linesLeft -= shown.length;
+      files.push({
+        path: c.path,
+        status: c.status,
+        oldBlobHash,
+        newBlobHash,
+        additions: hunks.filter((h) => h.type === "add").length,
+        deletions: hunks.filter((h) => h.type === "del").length,
+        binary,
+        truncated: hunks.length - shown.length,
+        hunks: shown,
+      });
+    }
   }
 
   const sum = (key: "additions" | "deletions") => files.reduce((n, f) => n + f[key], 0);
