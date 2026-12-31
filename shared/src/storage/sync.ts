@@ -244,14 +244,59 @@ async function localHeads(ovc: string): Promise<string[]> {
 
 export type PushResult ={ pushed: boolean; message: string; objectsCount?: number; batches?: number };
 
+/** Most base64 bytes one piece of a streamed upload holds: progress moves at least this often. */
+const UPLOAD_PIECE = 64 * 1024;
+
+type UploadObject = { hash: string; data: string; stored: number };
+
 /**
- * postJson, resent on network errors and RETRY_STATUS with a growing pause. Only for idempotent
- * requests: object uploads are content-addressed, so a resent batch the server half-stored is harmless.
+ * The JSON body of POST /upload-objects, `{"objects":[{"hash","data"}...]}`, as a stream of pieces.
+ * fetch pulls a piece only when the socket has taken the last one, so `onSent` follows what has
+ * left the machine (give or take the socket buffer). `last` is true on the final piece of an object.
  */
-async function postWithRetry(url: string, body: unknown, token?: string): Promise<Response> {
+function uploadBody(
+  objects: UploadObject[],
+  onSent: (o: UploadObject, piece: number, last: boolean) => void,
+): ReadableStream<Uint8Array> {
+  const enc = new TextEncoder();
+  let i = 0;
+  let at = 0; // offset into objects[i].data
+  return new ReadableStream<Uint8Array>(
+    {
+      pull(ctrl) {
+        if (i === objects.length) {
+          ctrl.enqueue(enc.encode(objects.length ? "]}" : '{"objects":[]}'));
+          ctrl.close();
+          return;
+        }
+        const o = objects[i]!;
+        const head = at === 0 ? `${i ? "," : '{"objects":['}{"hash":"${o.hash}","data":"` : "";
+        const piece = o.data.slice(at, at + UPLOAD_PIECE);
+        at += piece.length;
+        const last = at >= o.data.length;
+        ctrl.enqueue(enc.encode(head + piece + (last ? '"}' : "")));
+        if (last) (i++, (at = 0));
+        onSent(o, piece.length, last);
+      },
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+/**
+ * POST with a body from `makeBody`, resent on network errors and RETRY_STATUS with a growing pause.
+ * Each attempt gets a fresh body (a stream can be read once). Only for idempotent requests: object
+ * uploads are content-addressed, so a resent batch the server half-stored is harmless.
+ */
+async function postWithRetry(url: string, makeBody: () => ReadableStream<Uint8Array>, token?: string): Promise<Response> {
   for (let attempt = 1; ; attempt++) {
     try {
-      const res = await postJson(url, body, token);
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...headersFor(url, token) },
+        body: makeBody(),
+        duplex: "half", // Node's fetch needs this for a stream body
+      } as RequestInit);
       if (res.ok || !RETRY_STATUS.has(res.status) || attempt === UPLOAD_ATTEMPTS) return res;
     } catch (e) {
       if (attempt === UPLOAD_ATTEMPTS) throw e;
@@ -294,24 +339,35 @@ export async function push(
   // stored sizes, for the byte count: what's uploaded is these bytes as base64
   const sizes = await mapLimit(missing, 32, (h) => stat(objPath(ovc, h)).then((st) => st.size, () => 0));
   const totalBytes = sizes.reduce((a, b) => a + b, 0);
+  // objects and stored bytes that have gone out, counted as the request body streams
   let sent = 0;
   let sentBytes = 0;
-  const uploadProgress = () =>
-    report({ phase: "upload", done: sent, total: missing.length, bytes: sentBytes, totalBytes });
+  const uploadProgress = (partial = 0) =>
+    report({ phase: "upload", done: sent, total: missing.length, bytes: sentBytes + partial, totalBytes });
   uploadProgress();
 
   // 3. Upload them as base64 of the stored (compressed) bytes, in batches of ~8MB
   const limit = opts.batchBytes ?? UPLOAD_BATCH_BYTES;
-  let batch: { hash: string; data: string }[] = [];
+  let batch: UploadObject[] = [];
   let batchBytes = 0;
   let batchStored = 0;
   let batches = 0;
   const flush = async () => {
     if (!batch.length) return;
-    const uploadRes = await postWithRetry(`${api}/upload-objects`, { objects: batch }, token);
+    const [startSent, startBytes] = [sent, sentBytes];
+    const makeBody = () => {
+      // a resent batch counts from its start again
+      [sent, sentBytes] = [startSent, startBytes];
+      let partial = 0; // base64 bytes of the object being sent
+      return uploadBody(batch, (o, piece, last) => {
+        if (last) (sent++, (sentBytes += o.stored), (partial = 0));
+        else partial += piece;
+        uploadProgress(Math.min(o.stored, Math.floor((partial * 3) / 4)));
+      });
+    };
+    const uploadRes = await postWithRetry(`${api}/upload-objects`, makeBody, token);
     if (!uploadRes.ok) throw httpFailure("Object upload failed", remoteUrl, uploadRes.status, await errorOf(uploadRes));
-    sent += batch.length;
-    sentBytes += batchStored;
+    [sent, sentBytes] = [startSent + batch.length, startBytes + batchStored];
     batch = [];
     batchBytes = 0;
     batchStored = 0;
@@ -322,7 +378,7 @@ export async function push(
     const raw = await readCompressed(ovc, hash);
     const data = Buffer.from(raw).toString("base64");
     if (batchBytes + data.length > limit) await flush();
-    batch.push({ hash, data });
+    batch.push({ hash, data, stored: raw.length });
     batchBytes += data.length;
     batchStored += raw.length;
   }
