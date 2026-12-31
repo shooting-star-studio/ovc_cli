@@ -1,10 +1,10 @@
-import { chmod, mkdir, readdir, rm, rmdir, stat } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, rm, rmdir, stat, symlink } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { diffTrees, findEntry, type Change } from "../core/diff.ts";
 import { ancestors } from "../core/merge.ts";
 import { isHash, sha256 } from "../core/hash.ts";
-import { DEFAULT_IGNORE, loadIgnore, type IsIgnored } from "../core/ignore.ts";
-import { buildTree, FILE_MODE, flattenTree, listFiles, type Trees, type WorkFile } from "../core/merkle.ts";
+import { DEFAULT_IGNORE, exceptTracked, IGNORE_FILE, ignoredPath, loadIgnore, makeIgnore, type IsIgnored } from "../core/ignore.ts";
+import { buildTree, FILE_MODE, flattenTree, listFiles, SYMLINK_MODE, type Trees, type WorkFile } from "../core/merkle.ts";
 import { planUpdate, type Update } from "../core/update.ts";
 import { compareStrings } from "../core/util.ts";
 import { Index } from "./index.ts";
@@ -55,7 +55,7 @@ export type PullResult =
   | { status: "up-to-date" | "ahead" | "diverged" }
   | { status: "fast-forward"; from: string | null; to: string; changes: Change[]; update: Update };
 
-const hashFile = async (f: WorkFile) => f.hash ?? sha256(await Bun.file(f.path).bytes());
+const hashFile = async (f: WorkFile) => f.hash ?? sha256(f.content ?? (await Bun.file(f.path).bytes()));
 
 /**
  * A repository: metadata in `ovc` (HEAD, refs, index, objects) and a working copy at `root`.
@@ -183,13 +183,13 @@ export class Repository {
   // ---------------------------------------------------------------- trees
 
   /**
-   * Every non-ignored file of the working copy. A file whose size and mtime match its index
+   * Every tracked or non-ignored file of the working copy. A file whose size and mtime match its index
    * entry gets the stored hash, so only changed files are read and hashed.
    */
   async files(): Promise<Map<string, WorkFile>> {
-    const isIgnored = await loadIgnore(this.ovc);
-    const files = this.lister ? await this.lister(isIgnored) : await listFiles(this.root, isIgnored);
     const index = await this.getIndex();
+    const isIgnored = exceptTracked(await loadIgnore(this.ovc, this.root), index.list().map((e) => e.path));
+    const files = this.lister ? await this.lister(isIgnored) : await listFiles(this.root, isIgnored);
     for (const [path, f] of files) {
       if (!f.hash && f.mtime !== undefined) f.hash = index.cachedHash(path, f.size, f.mtime);
     }
@@ -222,6 +222,8 @@ export class Repository {
       if (e.type === "tree") {
         await mkdir(p, { recursive: true });
         await this.restoreTree(e.hash, p);
+      } else if (e.mode === SYMLINK_MODE) {
+        await symlink(new TextDecoder().decode(await readBlob(this.ovc, e.hash)), p);
       } else {
         await Bun.write(p, await readBlob(this.ovc, e.hash));
         await chmod(p, e.mode & 0o777);
@@ -295,7 +297,7 @@ export class Repository {
         // known for mount files nobody opened and for files unchanged since the index: nothing to read or store
         let hash = f.hash;
         if (!hash) {
-          const bytes = await Bun.file(f.path).bytes();
+          const bytes = f.content ?? (await Bun.file(f.path).bytes());
           hash = sha256(bytes);
           await writeBlob(this.ovc, hash, bytes);
         }
@@ -321,6 +323,38 @@ export class Repository {
 
     await index.save();
     return changed;
+  }
+
+  /**
+   * Appends `patterns` to the root `.ovcignore`, skipping ones already there. Returns the tracked
+   * files they match: those are still committed until untracked.
+   */
+  async ignore(patterns: string[]): Promise<string[]> {
+    const file = join(this.root, IGNORE_FILE);
+    const text = (await exists(file)) ? await Bun.file(file).text() : "";
+    const have = new Set(text.split("\n").map((l) => l.trim()));
+    const add = [...new Set(patterns)].filter((p) => !have.has(p));
+    if (add.length) await Bun.write(file, `${text}${text && !text.endsWith("\n") ? "\n" : ""}${add.join("\n")}\n`);
+    const matches = makeIgnore(patterns.join("\n"));
+    return (await this.getIndex()).list().map((e) => e.path).filter((p) => ignoredPath(matches, p));
+  }
+
+  /** Removes files or directories from the index, keeping them on disk. Returns the paths removed. */
+  async untrack(paths: string[], cwd = this.root): Promise<string[]> {
+    await this.assertNoOperation();
+    const index = await this.getIndex();
+    const removed: string[] = [];
+    for (const p of paths) {
+      const relPath = relative(this.root, resolve(cwd, p)).replace(/\\/g, "/");
+      const matched = index.list().filter((e) => !relPath || e.path === relPath || e.path.startsWith(`${relPath}/`));
+      if (!matched.length) throw new Error(`pathspec '${p}' did not match any tracked files`);
+      for (const e of matched) {
+        index.delete(e.path);
+        removed.push(e.path);
+      }
+    }
+    await index.save();
+    return removed;
   }
 
   /** HEAD vs index (staged), index vs working tree (unstaged), and files not in the index (untracked). */
@@ -453,8 +487,12 @@ export class Repository {
       const p = join(this.root, w.path);
       await rm(p, { recursive: true, force: true }); // an emptied directory may stand where the file goes
       await mkdir(dirname(p), { recursive: true });
-      await Bun.write(p, await readBlob(this.ovc, w.hash));
-      await chmod(p, w.mode & 0o777);
+      if (w.mode === SYMLINK_MODE) {
+        await symlink(new TextDecoder().decode(await readBlob(this.ovc, w.hash)), p);
+      } else {
+        await Bun.write(p, await readBlob(this.ovc, w.hash));
+        await chmod(p, w.mode & 0o777);
+      }
     }
   }
 
@@ -468,7 +506,8 @@ export class Repository {
     // every file, ignored ones included: those would be lost just the same
     const mounted = this.lister ? [...(await this.lister(() => false)).keys()] : null;
     const isFile = async (path: string) =>
-      mounted ? mounted.includes(path) : !!(await stat(join(this.root, path)).catch(() => null))?.isFile();
+      // lstat, not stat: a symlink must count as the file it is, not be followed to its target
+      mounted ? mounted.includes(path) : !!(await lstat(join(this.root, path)).catch(() => null))?.isFile();
     const filesUnder = async (dir: string) => {
       if (mounted) return mounted.filter((f) => f.startsWith(`${dir}/`));
       const found = await readdir(join(this.root, dir), { recursive: true, withFileTypes: true }).catch(() => []);
