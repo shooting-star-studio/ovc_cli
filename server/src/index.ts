@@ -562,6 +562,7 @@ if (import.meta.main) {
     ? await Auth.create((provider as Awaited<ReturnType<typeof cloudProvider>>).db, {
         signup: process.env.OVC_SIGNUP === "open" ? "open" : "closed",
         proxySecret: process.env.OVC_PROXY_SECRET || undefined,
+        secretsKey: process.env.OVC_SECRETS_KEY || undefined,
       })
     : undefined;
   // CI is opt-in: it runs repository code, and needs a dispatcher holding the same secret

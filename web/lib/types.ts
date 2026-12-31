@@ -72,6 +72,18 @@ export interface Member {
   addedAt: string;
 }
 
+/** GET /repos/:owner/:repo/secrets items. A secret's value is never sent back. */
+export interface Secret {
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** GET /repos/:owner/:repo/variables items. */
+export interface Variable extends Secret {
+  value: string;
+}
+
 export type OrgRole = "member" | "owner";
 /** What every organization member gets on all of its repositories. */
 export type BaseRole = "none" | "read" | "write";

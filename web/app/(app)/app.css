@@ -38,7 +38,7 @@ code,.mono{font-family:var(--font-recursive),ui-monospace,Menlo,monospace;font-v
 .ib.allrepos{margin-left:auto;flex:none;font-size:18px}.ib.allrepos[aria-current]{background:var(--ink);color:light-dark(#ffffff,#000);border-color:var(--ink)}
 kbd{font:600 11px var(--font-recursive),monospace;border:1px solid var(--line2);border-radius:6px;padding:1px 6px;color:var(--mute)}
 .main{max-width:1440px;margin:0 auto;padding:30px clamp(20px,3.5vw,48px) 72px}
-.crumb{font:600 15px var(--font-nunito),sans-serif;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.crumb b{color:light-dark(#000000,#fff)}.crumb .sep{margin:0 10px;color:var(--line2)}
+.crumb{font:600 15px var(--font-nunito),sans-serif;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.crumb b{color:light-dark(#000000,#fff)}.crumb .sep{margin:0 10px;color:var(--line2)}.crumb a:hover{color:light-dark(#000000,#fff);text-decoration:underline;text-underline-offset:3px}
 .sp{flex:1}
 .q{display:flex;align-items:center;gap:10px;min-height:40px;width:min(320px,34vw);padding:0 14px;border:1px solid var(--line2);border-radius:99px;color:var(--dim);background:light-dark(#ffffff,#000)}
 .q input{background:none;border:0;outline:0;font-size:14px;flex:1}
@@ -285,6 +285,9 @@ a:hover>.pin,.pin:focus-visible{opacity:1}
 .form label{display:grid;gap:8px;font-size:14px;color:var(--mute)}
 .form input{background:light-dark(#ffffff,#000);border:1px solid var(--line2);border-radius:12px;min-height:46px;padding:0 14px;font-size:15px;color:light-dark(#000000,#fff)}
 .form input:disabled{color:var(--dim)}
+.form textarea{background:light-dark(#ffffff,#000);border:1px solid var(--line2);border-radius:12px;padding:12px 14px;font:13px var(--font-recursive),monospace;color:light-dark(#000000,#fff);resize:vertical}
+.form textarea:focus{outline:0;border-color:light-dark(#000000,#fff)}
+.form textarea.masked{-webkit-text-security:disc}
 .form small{color:var(--dim);font-size:13px}
 .form .row{display:flex;gap:10px;flex-wrap:wrap}
 .newtok{display:flex;gap:12px;align-items:flex-end;flex-wrap:wrap;padding:18px 20px;border-bottom:1px solid var(--line)}

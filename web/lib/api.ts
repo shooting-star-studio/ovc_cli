@@ -18,9 +18,11 @@ import type {
   Org,
   OrgMember,
   Repo,
+  Secret,
   TreeEntry,
   TreeReply,
   TreeView,
+  Variable,
   WireCommit,
   WireTreeNode,
 } from "./types";
@@ -170,6 +172,10 @@ export const api = {
   repo: (owner: string, repo: string) => apiGet<Repo>(`/repos/${repoPath(owner, repo)}`),
   members: (owner: string, repo: string) =>
     apiGet<{ members: Member[] }>(`/repos/${repoPath(owner, repo)}/members`).then((r) => r.members),
+  secrets: (owner: string, repo: string) =>
+    apiGet<{ secrets: Secret[] }>(`/repos/${repoPath(owner, repo)}/secrets`).then((r) => r.secrets),
+  variables: (owner: string, repo: string) =>
+    apiGet<{ variables: Variable[] }>(`/repos/${repoPath(owner, repo)}/variables`).then((r) => r.variables),
   tokens: () => apiGet<{ tokens: AccessToken[] }>("/tokens").then((r) => r.tokens),
   orgs: () => apiGet<{ orgs: Org[] }>("/orgs").then((r) => r.orgs),
   /** null when `name` is not an organization the caller belongs to (it may be a user). */

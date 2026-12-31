@@ -45,7 +45,7 @@ trap 'exit 0' INT TERM
 
 (
   cd server
-  export PORT=$API_PORT OVC_STORE=cloud OVC_SIGNUP=open OVC_PROXY_SECRET=local-dev \
+  export PORT=$API_PORT OVC_STORE=cloud OVC_SIGNUP=open OVC_PROXY_SECRET=local-dev OVC_SECRETS_KEY=local-dev-secrets-key \
     MONGO_URL='mongodb://127.0.0.1:27017/?directConnection=true' MONGO_DB=${MONGO_DB:-ovc_local} \
     S3_ENDPOINT=http://127.0.0.1:9000 S3_BUCKET=ovc-local \
     S3_ACCESS_KEY_ID=ovclocal S3_SECRET_ACCESS_KEY=ovclocal-dev-only \
