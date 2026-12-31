@@ -11,9 +11,19 @@ export const AI_PROVIDERS: readonly AiProvider[] = ["openai", "anthropic", "gemi
 /** Gemini speaks OpenAI's format at this URL; its own API isn't needed. */
 export const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai";
 
+/** How hard the model thinks. Unset = the model's default; not every model takes every level. */
+export type AiEffort = "low" | "medium" | "high" | "xhigh" | "max";
+/** OpenAI's reasoning_effort (Gemini's too) stops at high; Anthropic's effort goes to max. */
+export const EFFORTS: Record<AiProvider, readonly AiEffort[]> = {
+  openai: ["low", "medium", "high"],
+  gemini: ["low", "medium", "high"],
+  anthropic: ["low", "medium", "high", "xhigh", "max"],
+};
+
 export type AiConfig = {
   provider: AiProvider;
   model: string;
+  effort?: AiEffort;
   /** unset = the provider's own API */
   baseUrl?: string;
   /** local servers (Ollama, LM Studio) need none */
@@ -143,7 +153,12 @@ function openaiChat(config: AiConfig, system: string, user: string, tools: ToolS
       if (typeof next === "string") messages.push({ role: "user", content: next });
       else for (const r of next ?? []) messages.push({ role: "tool", tool_call_id: r.id, content: r.content });
       const data = await post(
-        JSON.stringify({ model: config.model, messages, tools: tools.map((t) => ({ type: "function", function: t })) }),
+        JSON.stringify({
+          model: config.model,
+          messages,
+          tools: tools.map((t) => ({ type: "function", function: t })),
+          ...(config.effort ? { reasoning_effort: config.effort } : {}),
+        }),
       );
       const message = data.choices?.[0]?.message;
       if (!message) throw new Error("the AI provider sent no message");
@@ -187,6 +202,7 @@ function anthropicChat(config: AiConfig, system: string, user: string, tools: To
         system,
         messages,
         tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })),
+        ...(config.effort ? { output_config: { effort: config.effort } } : {}),
         ...(fallback ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {}),
       });
       if (res.stop_reason === "refusal") throw new Error("the model declined to review these changes");

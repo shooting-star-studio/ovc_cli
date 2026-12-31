@@ -7,7 +7,7 @@ import { EMPTY_HASH, sha256 } from "@ovc/shared/core/hash.ts";
 import { ancestors, mergeBase, mergeTrees } from "@ovc/shared/core/merge.ts";
 import type { Actions } from "./actions/service.ts";
 import { AiReviewer } from "./ai/job.ts";
-import { AI_PROVIDERS, checkPublicUrl, cleanBaseUrl, listModels, type AiProvider } from "./ai/providers.ts";
+import { AI_PROVIDERS, EFFORTS, checkPublicUrl, cleanBaseUrl, listModels, type AiProvider } from "./ai/providers.ts";
 import { computeFileChanges } from "@ovc/shared/storage/changes.ts";
 import type { ChangesetV2, Commit } from "@ovc/shared/storage/objects.ts";
 import type { PullDoc, PullState, RepoAiDoc, RepoDoc } from "./auth/model.ts";
@@ -192,7 +192,7 @@ function parseBaseUrl(value: unknown): string | undefined {
 }
 
 /**
- * `model` of PUT ovc-ai: {provider, model, baseUrl?, apiKey?}. apiKey: a string replaces the key,
+ * `model` of PUT ovc-ai: {provider, model, effort?, baseUrl?, apiKey?}. apiKey: a string replaces the key,
  * null removes it, and leaving it out keeps the saved one, unless the provider or URL changed:
  * a key is never sent to a host it wasn't typed for.
  */
@@ -203,7 +203,11 @@ function aiModelInput(value: unknown, repo: RepoDoc, secretsKey: string | undefi
   const model = typeof b.model === "string" ? b.model.trim() : "";
   if (!model || model.length > 200) throw new HttpError(400, "model.model: the model's name, at most 200 characters");
   const baseUrl = parseBaseUrl(b.baseUrl);
-  const doc: RepoAiDoc = { provider, model, ...(baseUrl ? { baseUrl } : {}) };
+  const effort = b.effort === undefined || b.effort === null || b.effort === "" ? undefined : b.effort;
+  if (effort !== undefined && !EFFORTS[provider].includes(effort as never)) {
+    throw new HttpError(400, `model.effort: one of ${EFFORTS[provider].join(", ")} for ${provider}, or leave it out`);
+  }
+  const doc: RepoAiDoc = { provider, model, ...(effort ? { effort: effort as RepoAiDoc["effort"] } : {}), ...(baseUrl ? { baseUrl } : {}) };
   if (typeof b.apiKey === "string" && b.apiKey) {
     if (b.apiKey.length > 1000) throw new HttpError(400, "model.apiKey: at most 1000 characters");
     if (!secretsKey) throw new HttpError(503, "API keys can't be saved: this server has no OVC_SECRETS_KEY");
@@ -273,6 +277,7 @@ export async function pullRoutes(
         source: own ? ("repo" as const) : enabled ? ("server" as const) : null,
         provider: used?.provider ?? null,
         model: used?.model ?? null,
+        effort: used?.effort ?? null,
         baseUrl: own ? (own.baseUrl ?? null) : null,
         hasKey: own ? own.keySealed !== undefined : false,
         serverModel: ai.config ? { provider: ai.config.provider, model: ai.config.model } : null,

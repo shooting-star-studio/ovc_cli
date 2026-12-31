@@ -58,7 +58,7 @@ export class AiReviewer {
       if (!secret) throw new Error("the server can't read this repository's API key (OVC_SECRETS_KEY is not set)");
       apiKey = unseal(own.keySealed, secret, AiReviewer.keyContext(repo));
     }
-    return { provider: own.provider, model: own.model, baseUrl: own.baseUrl, apiKey };
+    return { provider: own.provider, model: own.model, effort: own.effort, baseUrl: own.baseUrl, apiKey };
   }
 
   /** Claims the review of `pull` at its current head; false when one is already running. */

@@ -69,7 +69,13 @@ export type RepoDoc = {
 };
 
 /** `keySealed` is the API key encrypted with OVC_SECRETS_KEY (see seal.ts); it is never returned. */
-export type RepoAiDoc = { provider: "openai" | "anthropic" | "gemini"; model: string; baseUrl?: string; keySealed?: string };
+export type RepoAiDoc = {
+  provider: "openai" | "anthropic" | "gemini";
+  model: string;
+  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  baseUrl?: string;
+  keySealed?: string;
+};
 
 export type MemberDoc = { _id: { repo: ObjectId; user: ObjectId }; role: Role; addedAt: Date };
 

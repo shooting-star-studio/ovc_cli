@@ -38,7 +38,7 @@ OVC_AI_API_KEY=<key>
 ## Dùng
 Vào repo → **Settings** → **ovc-ai** (chỉ chủ repo). Mặc định ovc-ai tắt; lưu một model là bật review.
 1. Chọn **Provider**: OpenAI, Anthropic hoặc Google Gemini. Base URL để trống = API chính hãng; với Gemini là `https://generativelanguage.googleapis.com/v1beta/openai` (key lấy ở Google AI Studio). Server tương thích OpenAI khác (OpenRouter, Ollama…) thì chọn OpenAI rồi nhập Base URL.
-2. Nhập API key, bấm **Load models** để lấy danh sách model rồi chọn, hoặc gõ thẳng tên model.
+2. Nhập API key, bấm **Load models** để lấy danh sách model rồi chọn model và **Effort** (mức suy nghĩ). OpenAI và Gemini có Low/Medium/High (gửi dưới dạng `reasoning_effort`); Anthropic có thêm Extra high và Max (`output_config.effort`). "Model default" thì không gửi gì. Model không có reasoning có thể bỏ qua hoặc báo lỗi khi đặt effort.
 3. Bấm **Save and turn on reviews**. Key được mã hoá bằng `OVC_SECRETS_KEY` (server phải có biến này) và không bao giờ được trả lại. Đổi provider hoặc Base URL thì key cũ bị bỏ, phải nhập lại.
 4. Nếu server có model riêng (các biến `OVC_AI_*` ở trên), có nút **Use the server's model** để dùng nó thay vì nhập key. **Stop reviews** tắt review và xoá model, key của repo.
 

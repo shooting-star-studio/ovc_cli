@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger } from "@/components/ui/select";
 import { repoApiPath, request } from "@/lib/client";
-import type { AiProvider, AiSettingsReply } from "@/lib/types";
+import type { AiEffort, AiProvider, AiSettingsReply } from "@/lib/types";
 
 /** Runs a change, shows its error, and reloads the page's data. */
 function useAction() {
@@ -33,6 +33,21 @@ const PROVIDERS: { value: AiProvider; label: string; hint: string; url: string; 
   { value: "anthropic", label: "Anthropic", hint: "Anthropic, or a compatible gateway.", url: "https://api.anthropic.com", key: "sk-ant-…" },
   { value: "gemini", label: "Google Gemini", hint: "A key from Google AI Studio (aistudio.google.com/apikey).", url: "https://generativelanguage.googleapis.com/v1beta/openai", key: "AIza…" },
 ];
+/** As the server takes them: OpenAI's and Gemini's reasoning_effort stops at high. */
+const EFFORTS: Record<AiProvider, AiEffort[]> = {
+  openai: ["low", "medium", "high"],
+  gemini: ["low", "medium", "high"],
+  anthropic: ["low", "medium", "high", "xhigh", "max"],
+};
+type Effort = AiEffort | "default";
+const EFFORT_LABEL: Record<Effort, string> = {
+  default: "Model default",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra high",
+  max: "Max",
+};
 const providerLabel = (p: string | null) => PROVIDERS.find((x) => x.value === p)?.label ?? p;
 
 export function AiSettings({ owner, repo, settings }: { owner: string; repo: string; settings: AiSettingsReply }) {
@@ -50,6 +65,7 @@ export function AiSettings({ owner, repo, settings }: { owner: string; repo: str
         {enabled ? (
           <p className="sm">
             Reviewing with <code>{model}</code> ({providerLabel(provider)}
+            {settings.effort ? `, ${EFFORT_LABEL[settings.effort].toLowerCase()} effort` : ""}
             {source === "server" ? ", the server's model" : ""}).
           </p>
         ) : (
@@ -86,9 +102,12 @@ function AiModelForm({ path, settings }: { path: string; settings: AiSettingsRep
   const [baseUrl, setBaseUrl] = useState(own ? (settings.baseUrl ?? "") : "");
   const [apiKey, setApiKey] = useState("");
   const [model, setModel] = useState(own ? (settings.model ?? "") : "");
-  const [models, setModels] = useState<string[] | null>(null);
+  // the saved model is choosable before the list loads
+  const [models, setModels] = useState<string[] | null>(own && settings.model ? [settings.model] : null);
+  const [effort, setEffort] = useState<Effort>((own && settings.effort) || "default");
   const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   // the saved key is kept only while the provider and URL stay the same (the server checks too)
   const keySaved = own && settings.hasKey && provider === settings.provider && baseUrl.trim().replace(/\/+$/, "") === (settings.baseUrl ?? "");
   const info = PROVIDERS.find((p) => p.value === provider)!;
@@ -99,6 +118,7 @@ function AiModelForm({ path, settings }: { path: string; settings: AiSettingsRep
     try {
       const r = await request<{ models: string[] }>("POST", `${path}/models`, { provider, baseUrl, ...(apiKey ? { apiKey } : {}) });
       setModels(r.models);
+      setLoaded(true);
       if (!r.models.includes(model)) setModel(r.models[0] ?? "");
     } catch (err) {
       setModels(null);
@@ -110,12 +130,20 @@ function AiModelForm({ path, settings }: { path: string; settings: AiSettingsRep
 
   function save(e: React.FormEvent) {
     e.preventDefault();
-    run(() => request("PUT", path, { model: { provider, baseUrl, model, ...(apiKey ? { apiKey } : {}) } }));
+    run(() =>
+      request("PUT", path, {
+        model: { provider, baseUrl, model, ...(effort !== "default" ? { effort } : {}), ...(apiKey ? { apiKey } : {}) },
+      }),
+    );
   }
 
   const changeSource = (fn: () => void) => {
     fn();
-    setModels(null); // the list belongs to the old provider or URL
+    // the list belongs to the old provider or URL
+    setModels(null);
+    setLoaded(false);
+    setModel("");
+    setEffort("default");
   };
 
   return (
@@ -162,7 +190,7 @@ function AiModelForm({ path, settings }: { path: string; settings: AiSettingsRep
       <label>
         Model
         <div className="row">
-          {models ? (
+          {models?.length ? (
             <Select value={model} onValueChange={setModel}>
               <SelectTrigger className="sel" aria-label="Model" />
               <SelectContent>
@@ -174,22 +202,33 @@ function AiModelForm({ path, settings }: { path: string; settings: AiSettingsRep
               </SelectContent>
             </Select>
           ) : (
-            <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="gpt-5.1, claude-opus-5-6, gemini-3.5-flash…" maxLength={200} required />
+            <span className="dim sm">Load the provider&apos;s models to choose one.</span>
           )}
           <Button type="button" disabled={loading} onClick={loadModels}>
-            {loading ? "Loading…" : models ? "Reload" : "Load models"}
+            {loading ? "Loading…" : loaded ? "Reload" : "Load models"}
           </Button>
-          {models && (
-            <Button type="button" onClick={() => setModels(null)}>
-              Type a name
-            </Button>
-          )}
         </div>
         {loadError && <small className="err">{loadError}</small>}
       </label>
+      {models?.length ? (
+        <label>
+          Effort
+          <Select value={effort} onValueChange={(v) => setEffort(v as Effort)}>
+            <SelectTrigger className="sel" aria-label="Effort" />
+            <SelectContent>
+              {(["default", ...EFFORTS[provider]] as Effort[]).map((e) => (
+                <SelectItem key={e} value={e}>
+                  {EFFORT_LABEL[e]}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <small>How long the model thinks before it answers. Higher finds more but costs more and takes longer. Models without reasoning ignore it or reject it.</small>
+        </label>
+      ) : null}
       {error && <p className="err" role="alert">{error}</p>}
       <div className="row">
-        <Button type="submit" variant="fill" disabled={busy || !model.trim()}>
+        <Button type="submit" variant="fill" disabled={busy || !model}>
           {busy ? "Saving…" : settings.enabled ? "Save model" : "Save and turn on reviews"}
         </Button>
       </div>

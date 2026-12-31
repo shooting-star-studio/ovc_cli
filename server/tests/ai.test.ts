@@ -221,18 +221,23 @@ for (const provider of ["openai", "anthropic", "gemini"] as const) {
       expect((await api("PUT", `${at}/ovc-ai`, "bob", { model: own })).status).toBe(403);
       expect((await api("POST", `${at}/ovc-ai/models`, "bob", own)).status).toBe(403);
       expect((await api("POST", `${at}/ovc-ai/models`, "alice", own)).json.models).toEqual(["model-a", "model-b"]);
-      const set = await api("PUT", `${at}/ovc-ai`, "alice", { model: own });
+      expect((await api("PUT", `${at}/ovc-ai`, "alice", { model: { ...own, effort: "turbo" } })).status).toBe(400);
+      if (provider !== "anthropic") expect((await api("PUT", `${at}/ovc-ai`, "alice", { model: { ...own, effort: "max" } })).status).toBe(400);
+      const set = await api("PUT", `${at}/ovc-ai`, "alice", { model: { ...own, effort: "high" } });
+      expect(set.json.effort).toBe("high");
       expect(set.json).toMatchObject({ source: "repo", model: "own-model", hasKey: true, serverModel: { model: "fake-model" } });
       expect(JSON.stringify(set.json)).not.toContain("repo-key");
       // a changed URL drops the saved key: it is never sent to another host
       const moved = await api("PUT", `${at}/ovc-ai`, "alice", { model: { ...own, apiKey: undefined, baseUrl: `${own.baseUrl}/x` } });
       expect(moved.json.hasKey).toBe(false);
-      await api("PUT", `${at}/ovc-ai`, "alice", { model: own });
+      await api("PUT", `${at}/ovc-ai`, "alice", { model: { ...own, effort: "high" } });
 
       seen.length = 0;
       expect((await api("POST", `${at}/pulls/1/review`, "bob")).status).toBe(202);
       for (let i = 0; i < 100 && (await api("GET", `${at}/pulls/1`)).json.comments.length < 2; i++) await Bun.sleep(50);
       expect(seen[0]!.body.model).toBe("own-model");
+      if (provider === "anthropic") expect(seen[0]!.body.output_config).toEqual({ effort: "high" });
+      else expect(seen[0]!.body.reasoning_effort).toBe("high");
       expect(seen[0]!.body.auth).toContain("repo-key");
       const pull = await api("GET", `${at}/pulls/1`);
       expect(pull.json.ai).toMatchObject({ source: "repo", model: "own-model" });

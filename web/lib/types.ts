@@ -120,6 +120,8 @@ export interface AiSettingsReply {
   source: "repo" | "server" | null;
   provider: AiProvider | null;
   model: string | null;
+  /** unset = the model's default */
+  effort: AiEffort | null;
   /** the repository's own base URL; null = the provider's own API */
   baseUrl: string | null;
   /** the repository has an API key saved (it is never sent back) */
@@ -130,6 +132,7 @@ export interface AiSettingsReply {
 }
 
 export type AiProvider = "openai" | "anthropic" | "gemini";
+export type AiEffort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /** `ai` on GET /repos/:owner/:repo/pulls/:number */
 export interface PullAi {
