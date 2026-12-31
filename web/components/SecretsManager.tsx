@@ -42,9 +42,9 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
 
   function save(e: React.FormEvent) {
     e.preventDefault();
-    const name = draft.name.trim().toUpperCase();
+    const name = draft.name.trim();
     // PUT replaces; don't overwrite an entry the user thinks they are adding
-    if (!draft.update && entries.some((x) => x.name === name)) return setError(`${name} already exists. Use Update on it instead.`);
+    if (!draft.update && entries.some((x) => x.name.toUpperCase() === name.toUpperCase())) return setError(`${name} already exists. Use Update on it instead.`);
     run("save", async () => {
       await request("PUT", path(name), { value: draft.value });
       setDraft(EMPTY);
@@ -85,7 +85,6 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
             pattern="[A-Za-z_][A-Za-z0-9_]*"
             autoComplete="off"
             placeholder={kind === "secrets" ? "API_TOKEN" : "DEPLOY_REGION"}
-            style={{ textTransform: "uppercase" }}
           />
           <small>Letters, digits or &apos;_&apos;, not starting with a digit or GITHUB_.</small>
         </label>

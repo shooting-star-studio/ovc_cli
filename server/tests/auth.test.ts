@@ -263,8 +263,8 @@ describe.skipIf(!MONGO)("auth", () => {
     const at = "/repos/alice/vault";
     const put = (path: string, value: unknown, sid = alice.sid) => api("PUT", `${at}/${path}`, { sid, body: { value } });
 
-    expect((await put("secrets/api_key", "s3cr3t")).json).toEqual({ name: "API_KEY" });
-    expect((await put("secrets/API_KEY", "s3cr3t-2")).status).toBe(200); // same name, replaced
+    expect((await put("secrets/api_key", "s3cr3t")).json).toEqual({ name: "api_key" });
+    expect((await put("secrets/API_KEY", "s3cr3t-2")).status).toBe(200); // same name ignoring case, replaced
     const listed = (await api("GET", `${at}/secrets`, { sid: alice.sid })).json.secrets;
     expect(listed.map((s: any) => Object.keys(s).sort())).toEqual([["createdAt", "name", "updatedAt"]]);
 
@@ -274,7 +274,8 @@ describe.skipIf(!MONGO)("auth", () => {
     expect(open(doc.sealed, SECRETS_KEY, context)).toBe("s3cr3t-2");
     expect(() => open(doc.sealed, SECRETS_KEY, `${context}X`)).toThrow();
 
-    expect((await put("variables/region", "ap-1")).json).toEqual({ name: "REGION", value: "ap-1" });
+    expect((await put("variables/region", "ap-1")).json).toEqual({ name: "region", value: "ap-1" });
+    expect(listed[0].name).toBe("API_KEY"); // the latest spelling
     expect((await api("GET", `${at}/variables`, { sid: alice.sid })).json.variables[0].value).toBe("ap-1");
 
     for (const bad of ["1ST", "has-dash", "github_token"]) expect((await put(`secrets/${bad}`, "x")).status).toBe(400);

@@ -117,7 +117,7 @@ The form offers 7 / 30 / 90 days or no expiry.
 | `GET /repos/:owner/:repo/variables` | `{variables: [{name, value, createdAt, updatedAt}]}` |
 | `PUT /repos/:owner/:repo/variables/:name {value}` | `200 {name, value}` (adds or replaces) |
 | `DELETE /repos/:owner/:repo/variables/:name` | `200 {ok: true}` |
-| (secrets and variables) | owner and web session only; names are upper-cased, like GitHub's; values up to 48 KB |
+| (secrets and variables) | owner and web session only; names ignore case, like GitHub's, and keep the spelling last saved; values up to 48 KB |
 | `GET /orgs` | `{orgs: [{id, name, displayName, baseRole, createdAt, role}]}`: the caller's organizations; `role` is `member` or `owner` |
 | `POST /orgs {name, displayName?}` | `201` the organization, caller as owner; 400 invalid, 409 when a user or organization has the name |
 | `GET /orgs/:org` | the organization; 404 unless the caller is a member |

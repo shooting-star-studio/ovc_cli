@@ -34,6 +34,8 @@ import type {
 
 /** A secret or variable; the mock keeps secrets too, and never sends their values. */
 interface Entry {
+  /** the name as typed; the map key is upper-cased */
+  label: string;
   value: string;
   createdAt: string;
   updatedAt: string;
@@ -605,7 +607,7 @@ async function route(req: Request): Promise<Response> {
       const kind = parts[3] as "secrets" | "variables";
       const list = [...repo[kind]]
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([name, { value, ...dates }]) => (kind === "secrets" ? { name, ...dates } : { name, value, ...dates }));
+        .map(([, { label: name, value, ...dates }]) => (kind === "secrets" ? { name, ...dates } : { name, value, ...dates }));
       return json({ [kind]: list });
     }
     case "PUT /repos/:/:/secrets/:":
@@ -618,8 +620,8 @@ async function route(req: Request): Promise<Response> {
         throw new HttpError(400, "name: up to 100 letters, digits or '_', not starting with a digit or GITHUB_");
       }
       if (typeof value !== "string" || !value) throw new HttpError(400, "value: required");
-      repo[kind].set(name, { value, createdAt: repo[kind].get(name)?.createdAt ?? now(), updatedAt: now() });
-      return json(kind === "secrets" ? { name } : { name, value });
+      repo[kind].set(name, { label: parts[4], value, createdAt: repo[kind].get(name)?.createdAt ?? now(), updatedAt: now() });
+      return json(kind === "secrets" ? { name: parts[4] } : { name: parts[4], value });
     }
     case "DELETE /repos/:/:/secrets/:":
     case "DELETE /repos/:/:/variables/:": {

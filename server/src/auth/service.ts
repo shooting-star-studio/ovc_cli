@@ -59,7 +59,7 @@ const MAX_VALUE_BYTES = 48 * 1024;
 const MAX_SECRETS = 100;
 const MAX_VARIABLES = 500;
 
-/** Names are case-insensitive, so they are stored upper-cased. */
+/** Names are case-insensitive: the key is upper-cased, the typed spelling is kept as the label. */
 function configName(name: string): string {
   if (!CONFIG_NAME_RE.test(name) || /^GITHUB_/i.test(name)) {
     throw new HttpError(400, "name: up to 100 letters, digits or '_', not starting with a digit or GITHUB_");
@@ -500,7 +500,7 @@ export class Auth {
   async listSecrets(p: Principal | null, owner: string, name: string) {
     const repo = await this.configRepo(p, owner, name);
     const docs = await this.c.secrets.find({ "_id.repo": repo._id }, { projection: { sealed: 0 } }).sort({ "_id.name": 1 }).toArray();
-    return docs.map((d) => ({ name: d._id.name, createdAt: d.createdAt, updatedAt: d.updatedAt }));
+    return docs.map((d) => ({ name: d.label ?? d._id.name, createdAt: d.createdAt, updatedAt: d.updatedAt }));
   }
 
   async setSecret(p: Principal | null, owner: string, name: string, secret: string, input: { value?: unknown }) {
@@ -513,8 +513,8 @@ export class Auth {
       throw new HttpError(400, `a repository takes at most ${MAX_SECRETS} secrets`);
     }
     const now = new Date();
-    await this.c.secrets.updateOne({ _id }, { $set: { sealed, updatedAt: now }, $setOnInsert: { createdAt: now } }, { upsert: true });
-    return { name: _id.name };
+    await this.c.secrets.updateOne({ _id }, { $set: { label: secret, sealed, updatedAt: now }, $setOnInsert: { createdAt: now } }, { upsert: true });
+    return { name: secret };
   }
 
   async deleteSecret(p: Principal | null, owner: string, name: string, secret: string) {
@@ -526,7 +526,7 @@ export class Auth {
   async listVariables(p: Principal | null, owner: string, name: string) {
     const repo = await this.configRepo(p, owner, name);
     const docs = await this.c.variables.find({ "_id.repo": repo._id }).sort({ "_id.name": 1 }).toArray();
-    return docs.map((d) => ({ name: d._id.name, value: d.value, createdAt: d.createdAt, updatedAt: d.updatedAt }));
+    return docs.map((d) => ({ name: d.label ?? d._id.name, value: d.value, createdAt: d.createdAt, updatedAt: d.updatedAt }));
   }
 
   async setVariable(p: Principal | null, owner: string, name: string, variable: string, input: { value?: unknown }) {
@@ -537,8 +537,8 @@ export class Auth {
       throw new HttpError(400, `a repository takes at most ${MAX_VARIABLES} variables`);
     }
     const now = new Date();
-    await this.c.variables.updateOne({ _id }, { $set: { value, updatedAt: now }, $setOnInsert: { createdAt: now } }, { upsert: true });
-    return { name: _id.name, value };
+    await this.c.variables.updateOne({ _id }, { $set: { label: variable, value, updatedAt: now }, $setOnInsert: { createdAt: now } }, { upsert: true });
+    return { name: variable, value };
   }
 
   async deleteVariable(p: Principal | null, owner: string, name: string, variable: string) {
