@@ -96,6 +96,14 @@ Version control, inside a mount or in a plain folder after `ovc init`:
 - `ovc add`, `status`, `commit -m`, `log`, `diff`, `tree`, `branch`, `push`,
   `pull` and `remote add` work in both.
 - `ovc checkout` works only in plain folders for now.
+- To keep files out of commits, list them in `.ovcignore` at the root of the
+  repository, or run `ovc ignore <pattern>...`. Commit that file to share the
+  rules. A pattern is a name (`.env`, `*.log`, `dist`) or a path from the root
+  (`src/*.tmp`); `!` and a leading `/` aren't supported. `.ovc/ignore` holds
+  rules for your copy only.
+- Ignoring a file that is already committed changes nothing. `ovc untrack <path>`
+  stops tracking it and keeps it on disk; the next commit records the removal, so
+  pulling that commit deletes the file elsewhere. Earlier commits still contain it.
 - `ovc pull` fast-forwards when it can. When you and the server both have new
   commits it merges them (`--rebase` replays yours on top instead).
 - `ovc revert <commit>` makes a new commit that undoes that one; history is kept, so

@@ -318,7 +318,7 @@ a:hover>.pin,.pin:focus-visible{opacity:1}
 .newdlg .hd{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:20px}
 .newdlg h2{font:800 22px/1.2 var(--font-nunito),sans-serif}
 .steps .name{display:flex;align-items:center;gap:10px;margin-top:10px}
-.steps .name span{flex:none;white-space:nowrap}
+.steps .name span{flex:none;white-space:nowrap}.steps .name .trig{flex:none}.steps .name .field{flex:1;min-width:0}
 .steps+.err,.steps~.pill{margin-top:20px}
 .pill.danger{border-color:light-dark(rgba(127,26,26,.35),rgba(252,165,165,.35));color:var(--r)}.pill.danger:hover{background:var(--r);border-color:var(--r);color:light-dark(#ffffff,#000)}
 .field{background:light-dark(#ffffff,#000);border:1px solid var(--line2);border-radius:12px;min-height:46px;padding:0 14px;font-size:15px;color:light-dark(#000000,#fff);width:100%}

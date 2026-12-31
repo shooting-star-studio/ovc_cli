@@ -281,6 +281,62 @@ describe.skipIf(!MONGO)("auth", () => {
     expect((await api("GET", "/alice/doomed/api/sync/ref", { sid: alice.sid })).json.commit).toBeNull();
   });
 
+  test("organizations: names, roles, base role and repositories", async () => {
+    const carol = (await api("POST", "/auth/signup", { body: { username: "carol", email: "carol@example.com", password: "carol password" } })).json.session;
+
+    // names share the namespace with users
+    expect((await api("POST", "/orgs", { sid: alice.sid, body: { name: "bob" } })).status).toBe(409);
+    expect((await api("POST", "/orgs", { sid: alice.sid, body: { name: "new" } })).status).toBe(400);
+    const made = await api("POST", "/orgs", { sid: alice.sid, body: { name: "Acme", displayName: "Acme Inc." } });
+    expect(made.status).toBe(201);
+    expect(made.json).toMatchObject({ name: "acme", displayName: "Acme Inc.", baseRole: "read", role: "owner" });
+    expect((await api("POST", "/orgs", { sid: bob.sid, body: { name: "acme" } })).status).toBe(409);
+    expect((await api("POST", "/auth/signup", { body: { username: "acme", email: "acme@example.com", password: "12345678" } })).status).toBe(409);
+
+    // outsiders can't see it or create repositories in it
+    expect((await api("GET", "/orgs/acme", { sid: bob.sid })).status).toBe(404);
+    expect((await api("POST", "/repos", { sid: bob.sid, body: { owner: "acme", name: "site" } })).status).toBe(404);
+    const repo = await api("POST", "/repos", { sid: alice.sid, body: { owner: "acme", name: "site" } });
+    expect(repo.status).toBe(201);
+    expect(repo.json).toMatchObject({ fullName: "acme/site", role: "owner" });
+
+    // a member gets the base role on every repository; only owners manage the org
+    expect((await api("POST", "/orgs/acme/members", { sid: alice.sid, body: { username: "bob", role: "member" } })).status).toBe(200);
+    expect((await api("GET", "/repos/acme/site", { sid: bob.sid })).json.role).toBe("read");
+    expect((await api("GET", "/repos", { sid: bob.sid })).json.repos.map((r: any) => r.fullName)).toContain("acme/site");
+    expect((await api("POST", "/orgs/acme/members", { sid: bob.sid, body: { username: "carol", role: "member" } })).status).toBe(403);
+    expect((await api("PATCH", "/orgs/acme", { sid: bob.sid, body: { baseRole: "write" } })).status).toBe(403);
+
+    // a direct repository role raises the base role; base "none" leaves only direct roles
+    await api("POST", "/repos/acme/site/members", { sid: alice.sid, body: { username: "bob", role: "write" } });
+    expect((await api("GET", "/repos/acme/site", { sid: bob.sid })).json.role).toBe("write");
+    expect((await api("PATCH", "/orgs/acme", { sid: alice.sid, body: { baseRole: "none" } })).json.baseRole).toBe("none");
+    await api("DELETE", "/repos/acme/site/members/bob", { sid: alice.sid });
+    expect((await api("GET", "/repos/acme/site", { sid: bob.sid })).status).toBe(404);
+    // members can still create repositories, and own the ones they create
+    expect((await api("POST", "/repos", { sid: bob.sid, body: { owner: "acme", name: "bobs" } })).status).toBe(201);
+    expect((await api("GET", "/repos/acme/bobs", { sid: bob.sid })).json.role).toBe("owner");
+
+    // org owners are owners of every org repository
+    await api("POST", "/orgs/acme/members", { sid: alice.sid, body: { username: "carol", role: "owner" } });
+    expect((await api("GET", "/repos/acme/site", { sid: carol.sid })).json.role).toBe("owner");
+    expect((await api("GET", "/orgs/acme/members", { sid: bob.sid })).json.members.map((m: any) => [m.username, m.role]))
+      .toEqual([["alice", "owner"], ["bob", "member"], ["carol", "owner"]]);
+    expect((await api("GET", "/orgs", { sid: bob.sid })).json.orgs).toEqual([expect.objectContaining({ name: "acme", role: "member" })]);
+
+    // the last owner stays; members may leave; an org with repositories can't be deleted
+    await api("DELETE", "/orgs/acme/members/carol", { sid: alice.sid });
+    expect((await api("DELETE", "/orgs/acme/members/alice", { sid: alice.sid })).status).toBe(400);
+    expect((await api("POST", "/orgs/acme/members", { sid: alice.sid, body: { username: "alice", role: "member" } })).status).toBe(400);
+    expect((await api("DELETE", "/orgs/acme/members/bob", { sid: bob.sid })).status).toBe(200);
+    expect((await api("GET", "/repos/acme/bobs", { sid: bob.sid })).json.role).toBe("owner");
+    expect((await api("DELETE", "/orgs/acme", { sid: alice.sid })).status).toBe(400);
+    await api("DELETE", "/repos/acme/site", { sid: alice.sid });
+    await api("DELETE", "/repos/acme/bobs", { sid: alice.sid });
+    expect((await api("DELETE", "/orgs/acme", { sid: alice.sid })).status).toBe(200);
+    expect((await api("GET", "/orgs/acme", { sid: alice.sid })).status).toBe(404);
+  });
+
   test("logout ends the session", async () => {
     const s = (await api("POST", "/auth/login", { body: { username: "bob", password: "bob password" } })).json.session.sid;
     expect((await api("GET", "/auth/me", { sid: s })).status).toBe(200);

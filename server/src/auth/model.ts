@@ -35,9 +35,27 @@ export type TokenDoc = {
   createdAt: Date;
 };
 
+export type OrgRole = "member" | "owner";
+export const isOrgRole = (x: unknown): x is OrgRole => x === "member" || x === "owner";
+/** What every org member gets on the org's repositories, on top of their own repository role. */
+export type BaseRole = "none" | "read" | "write";
+export const isBaseRole = (x: unknown): x is BaseRole => x === "none" || x === "read" || x === "write";
+
+/** An organization. Its name shares the URL namespace with usernames: it is the owner of its repositories. */
+export type OrgDoc = {
+  _id: ObjectId;
+  /** lowercase, unique across users and organizations */
+  name: string;
+  displayName: string;
+  baseRole: BaseRole;
+  createdAt: Date;
+};
+
+export type OrgMemberDoc = { _id: { org: ObjectId; user: ObjectId }; role: OrgRole; addedAt: Date };
+
 export type RepoDoc = {
   _id: ObjectId;
-  /** owner's username */
+  /** owner's username, or the organization's name */
   owner: string;
   name: string;
   /** lowercase name, unique per owner */
@@ -57,6 +75,8 @@ export const collections = (db: Db) => ({
   tokens: db.collection<TokenDoc>("tokens"),
   repos: db.collection<RepoDoc>("repos"),
   members: db.collection<MemberDoc>("members"),
+  orgs: db.collection<OrgDoc>("orgs"),
+  orgMembers: db.collection<OrgMemberDoc>("org_members"),
   attempts: db.collection<AttemptDoc>("login_attempts"),
 });
 export type Collections = ReturnType<typeof collections>;
@@ -72,6 +92,8 @@ export async function ensureIndexes(db: Db) {
     c.tokens.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 }),
     c.repos.createIndex({ owner: 1, nameKey: 1 }, { unique: true }),
     c.members.createIndex({ "_id.user": 1 }),
+    c.orgs.createIndex({ name: 1 }, { unique: true }),
+    c.orgMembers.createIndex({ "_id.user": 1 }),
     c.attempts.createIndex({ resetAt: 1 }, { expireAfterSeconds: 0 }),
   ]);
 }
