@@ -99,8 +99,8 @@ function Filter({ name, value, options, onChange }: {
 
 const ALL = { workflow: ANY, event: ANY, status: ANY, branch: ANY, actor: ANY };
 
-export function ActionsView({ base, role }: { base: string; role: string }) {
-  const [open, setOpen] = useState<number | null>(null);
+export function ActionsView({ base, role, run = null }: { base: string; role: string; run?: number | null }) {
+  const [open, setOpen] = useState<number | null>(run);
   const load = useCallback(() => request<Overview>("GET", base), [base]);
   // a push can start a run at any time, so the list keeps polling
   const { data, error, reload } = usePolled(load, () => true);

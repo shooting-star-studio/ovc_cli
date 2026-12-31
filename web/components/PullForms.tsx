@@ -86,6 +86,7 @@ export function PullActions({
   conflicts,
   canMerge,
   canClose,
+  checks,
 }: {
   owner: string;
   repo: string;
@@ -98,6 +99,8 @@ export function PullActions({
   conflicts: PullConflict[];
   canMerge: boolean;
   canClose: boolean;
+  /** the CI jobs, shown at the top of the merge box */
+  checks?: React.ReactNode;
 }) {
   const router = useRouter();
   const [comment, setComment] = useState("");
@@ -122,11 +125,31 @@ export function PullActions({
   return (
     <>
       {error && <p className="err" role="alert">{error}</p>}
+      {state !== "open" && checks && <div className="mergebox">{checks}</div>}
       {state === "open" && (
-        <div className="flat form">
+        <div className={`mergebox ${mergeable === "clean" ? "ok" : mergeable === "conflicts" ? "bad" : ""}`}>
+          {checks}
+          <section>
+            {mergeable === "clean" && (
+              <>
+                <b style={{ color: "var(--g)" }}>✓ This branch has no conflicts with {base}.</b>
+                <small>Merging can be performed automatically.</small>
+              </>
+            )}
+            {mergeable === "conflicts" && (
+              <>
+                <b style={{ color: "var(--r)" }}>This branch has conflicts that must be resolved.</b>
+                <small>{conflicts.map((c) => `${c.path} (${c.kind})`).join(", ")}</small>
+                <small>
+                  On your computer: <code>ovc checkout {base}</code>, <code>ovc pull</code>, <code>ovc checkout {head}</code>, <code>ovc merge {base}</code>, fix the files, <code>ovc commit</code>, then <code>ovc push</code>.
+                </small>
+              </>
+            )}
+            {mergeable === "empty" && <b>{base} already has every changeset of {head}. There is nothing to merge.</b>}
+            {mergeable === "missing-branch" && <b>One of the branches no longer exists.</b>}
+          </section>
           {mergeable === "clean" && (
-            <>
-              <b style={{ color: "var(--g)" }}>✓ This branch has no conflicts with {base}.</b>
+            <section>
               {canMerge ? (
                 <div className="row">
                   <Button
@@ -142,19 +165,8 @@ export function PullActions({
               ) : (
                 <small>Only people with write access can merge.</small>
               )}
-            </>
+            </section>
           )}
-          {mergeable === "conflicts" && (
-            <>
-              <b style={{ color: "var(--r)" }}>This branch has conflicts that must be resolved.</b>
-              <small>{conflicts.map((c) => `${c.path} (${c.kind})`).join(", ")}</small>
-              <small>
-                On your computer: <code>ovc checkout {base}</code>, <code>ovc pull</code>, <code>ovc checkout {head}</code>, <code>ovc merge {base}</code>, fix the files, <code>ovc commit</code>, then <code>ovc push</code>.
-              </small>
-            </>
-          )}
-          {mergeable === "empty" && <b>{base} already has every changeset of {head}. There is nothing to merge.</b>}
-          {mergeable === "missing-branch" && <b>One of the branches no longer exists.</b>}
         </div>
       )}
 

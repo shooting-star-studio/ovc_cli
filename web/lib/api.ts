@@ -25,6 +25,7 @@ import type {
   PullList,
   AiSettingsReply,
   PullAi,
+  PullChecks,
   Secret,
   TreeEntry,
   TreeReply,
@@ -232,6 +233,7 @@ export const api = {
         pull: Pull;
         /** absent on an API from before ovc-ai */
         ai?: PullAi;
+        checks?: PullChecks | null;
         comments: PullComment[];
         headSha: string | null;
         mergeable: "clean" | "conflicts" | "empty" | "missing-branch" | null;
@@ -239,8 +241,8 @@ export const api = {
         canClose: boolean;
       }
     >(`/repos/${repoPath(owner, repo)}/pulls/${number}`);
-    const { pull, comments, headSha, mergeable, canMerge, canClose, ai } = r;
-    return { pull, comments, headSha, mergeable, canMerge, canClose, ai, ...toComparison(r) };
+    const { pull, comments, headSha, mergeable, canMerge, canClose, ai, checks } = r;
+    return { pull, comments, headSha, mergeable, canMerge, canClose, ai, checks: checks ?? null, ...toComparison(r) };
   },
   tokens: () => apiGet<{ tokens: AccessToken[] }>("/tokens").then((r) => r.tokens),
   orgs: () => apiGet<{ orgs: Org[] }>("/orgs").then((r) => r.orgs),

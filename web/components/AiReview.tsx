@@ -1,10 +1,10 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { repoApiPath, request } from "@/lib/client";
-import type { AiSettingsReply, PullAi } from "@/lib/types";
+import type { AiSettingsReply } from "@/lib/types";
 
 /** Runs a change, shows its error, and reloads the page's data. */
 function useAction() {
@@ -23,7 +23,7 @@ function useAction() {
       setBusy(false);
     }
   }
-  return { error, busy, run, router };
+  return { error, busy, run };
 }
 
 export function AiSettings({ owner, repo, settings }: { owner: string; repo: string; settings: AiSettingsReply }) {
@@ -62,46 +62,6 @@ export function AiSettings({ owner, repo, settings }: { owner: string; repo: str
         </div>
       ) : (
         <small>Only an owner can change this.</small>
-      )}
-    </div>
-  );
-}
-
-/** ovc-ai's box on an open pull request: what it is doing, and a button to have it review. */
-export function AiReviewBox({ owner, repo, number, headSha, ai }: { owner: string; repo: string; number: number; headSha: string | null; ai: PullAi }) {
-  const { error, busy, run, router } = useAction();
-  const running = ai.review?.status === "running";
-
-  // the review arrives as a comment: reload until it is finished
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(() => router.refresh(), 4000);
-    return () => clearInterval(timer);
-  }, [running, router]);
-
-  if (!ai.enabled || !ai.configured) return null;
-  const outdated = ai.review?.status === "done" && ai.review.headSha !== headSha;
-  return (
-    <div className="flat form">
-      <p className="sm" role="status">
-        {running
-          ? "ovc-ai is reviewing this pull request…"
-          : ai.review?.status === "error"
-            ? "ovc-ai could not finish its review."
-            : outdated
-              ? "New commits since ovc-ai's last review."
-              : ai.review
-                ? "ovc-ai has reviewed the latest commit."
-                : "ovc-ai has not reviewed this pull request."}
-      </p>
-      {ai.review?.status === "error" && <small>{ai.review.error}</small>}
-      {error && <p className="err" role="alert">{error}</p>}
-      {ai.canRun && !running && (
-        <div className="row">
-          <Button variant="fill" disabled={busy} onClick={() => run(() => request("POST", `${repoApiPath(owner, repo)}/pulls/${number}/review`))}>
-            {ai.review ? "Review again" : "Review with ovc-ai"}
-          </Button>
-        </div>
       )}
     </div>
   );

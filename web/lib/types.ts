@@ -129,6 +129,23 @@ export interface PullAi {
   review: { status: "running" | "done" | "error"; headSha: string; error: string | null } | null;
 }
 
+/** One CI job of a pull request's head commit; `run` is null for a job that has not run. */
+export interface PullCheck {
+  workflow: string;
+  run: number | null;
+  name: string;
+  status: "waiting" | "expanding" | "queued" | "in_progress" | "completed" | "not_run";
+  conclusion: "success" | "failure" | "cancelled" | "skipped" | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface PullChecks {
+  /** Actions is on for the repository */
+  enabled: boolean;
+  jobs: PullCheck[];
+}
+
 export interface PullConflict {
   path: string;
   kind: string;
