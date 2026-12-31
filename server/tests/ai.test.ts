@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { MongoClient } from "mongodb";
 import { Repository } from "@ovc/shared/storage/repository.ts";
 import { push } from "@ovc/shared/storage/sync.ts";
-import { readAiConfig } from "../src/ai/providers.ts";
+import { checkPublicUrl, cleanBaseUrl, listModels, readAiConfig } from "../src/ai/providers.ts";
 import { renderDiff } from "../src/ai/reviewer.ts";
 import { isSensitive } from "../src/ai/tools.ts";
 import { Auth } from "../src/auth/service.ts";
@@ -43,15 +43,31 @@ test("credential files are withheld; unchanged stretches are skipped", () => {
   expect(text).not.toContain("hunter2");
 });
 
+test("base URLs typed by owners are checked", async () => {
+  expect(cleanBaseUrl("")).toBeUndefined();
+  expect(cleanBaseUrl("https://openrouter.ai/api/v1/")).toBe("https://openrouter.ai/api/v1");
+  expect(() => cleanBaseUrl("file:///etc/passwd")).toThrow("http");
+  expect(() => cleanBaseUrl("https://u:p@example.com")).toThrow("API key");
+  for (const url of ["http://127.0.0.1:11434/v1", "http://10.0.0.5", "http://169.254.169.254", "http://[::1]:8080", "http://localhost"]) {
+    expect(checkPublicUrl(url, {})).rejects.toThrow("private");
+  }
+  await checkPublicUrl("http://localhost", { OVC_AI_ALLOW_PRIVATE_URLS: "1" });
+  await checkPublicUrl("http://8.8.8.8", {});
+});
+
 /** Asks to read a file first, then submits one finding. */
 const seen: { path: string; body: any }[] = [];
 let failing = false;
 const model = Bun.serve({
   port: 0,
   async fetch(req) {
-    const body = (await req.json()) as any;
     const path = new URL(req.url).pathname;
-    seen.push({ path, body });
+    if (req.method === "GET" && path.endsWith("/models")) {
+      seen.push({ path, body: { auth: req.headers.get("authorization") ?? req.headers.get("x-api-key") } });
+      return Response.json({ data: [{ id: "model-b" }, { id: "model-a" }] });
+    }
+    const body = (await req.json()) as any;
+    seen.push({ path, body: { ...body, auth: req.headers.get("authorization") ?? req.headers.get("x-api-key") } });
     if (failing) return new Response("bad key", { status: 401 });
     const second = body.messages.some((m: any) => m.role === "tool" || (Array.isArray(m.content) && m.content.some((c: any) => c.type === "tool_result")));
     const [name, input] = second
@@ -75,6 +91,18 @@ const model = Bun.serve({
   },
 });
 afterAll(() => model.stop(true));
+
+test("lists a provider's models in both formats, with the key", async () => {
+  process.env.OVC_AI_ALLOW_PRIVATE_URLS = "1";
+  try {
+    seen.length = 0;
+    expect(await listModels({ provider: "openai", baseUrl: `http://localhost:${model.port}/v1`, apiKey: "k1" })).toEqual(["model-a", "model-b"]);
+    expect(await listModels({ provider: "anthropic", baseUrl: `http://localhost:${model.port}`, apiKey: "k2" })).toEqual(["model-a", "model-b"]);
+    expect(seen.map((x) => [x.path, x.body.auth])).toEqual([["/v1/models", "Bearer k1"], ["/v1/models", "k2"]]);
+  } finally {
+    delete process.env.OVC_AI_ALLOW_PRIVATE_URLS;
+  }
+});
 
 const MONGO = process.env.OVC_TEST_MONGO_URL;
 const run = Date.now().toString(36);
@@ -111,7 +139,8 @@ for (const provider of ["openai", "anthropic"] as const) {
 
     beforeAll(async () => {
       store = await cloudProvider({ mongoUrl: MONGO!, mongoDb: `${dbName}_${provider}`, s3: s3cfg, prefix: `aitest-${run}-${provider}/` });
-      const auth = await Auth.create(store.db, { signup: "open" });
+      process.env.OVC_AI_ALLOW_PRIVATE_URLS = "1";
+      const auth = await Auth.create(store.db, { signup: "open", secretsKey: "test-secrets-key" });
       server = createServer(tmpdir(), 0, false, store, auth, undefined, {
         provider,
         model: "fake-model",
@@ -149,6 +178,7 @@ for (const provider of ["openai", "anthropic"] as const) {
     }, 30_000);
 
     afterAll(async () => {
+      delete process.env.OVC_AI_ALLOW_PRIVATE_URLS;
       server.stop(true);
       const mongo = await new MongoClient(MONGO!).connect();
       await mongo.db(`${dbName}_${provider}`).dropDatabase();
@@ -176,6 +206,30 @@ for (const provider of ["openai", "anthropic"] as const) {
       expect(r.comments[0].body).toContain("`b.txt:1`");
       expect(seen).toHaveLength(2);
       expect(JSON.stringify(seen[1]!.body.messages)).toContain("1: one");
+    });
+
+    test("an owner sets the repository's own model; the key is sealed and never returned", async () => {
+      const own = { provider, baseUrl: `http://localhost:${model.port}${provider === "openai" ? "/v1" : ""}`, model: "own-model", apiKey: "repo-key" };
+      expect((await api("PUT", `${at}/ovc-ai`, "bob", { model: own })).status).toBe(403);
+      expect((await api("POST", `${at}/ovc-ai/models`, "bob", own)).status).toBe(403);
+      expect((await api("POST", `${at}/ovc-ai/models`, "alice", own)).json.models).toEqual(["model-a", "model-b"]);
+      const set = await api("PUT", `${at}/ovc-ai`, "alice", { model: own });
+      expect(set.json).toMatchObject({ source: "repo", model: "own-model", hasKey: true, serverModel: { model: "fake-model" } });
+      expect(JSON.stringify(set.json)).not.toContain("repo-key");
+      // a changed URL drops the saved key: it is never sent to another host
+      const moved = await api("PUT", `${at}/ovc-ai`, "alice", { model: { ...own, apiKey: undefined, baseUrl: `${own.baseUrl}/x` } });
+      expect(moved.json.hasKey).toBe(false);
+      await api("PUT", `${at}/ovc-ai`, "alice", { model: own });
+
+      seen.length = 0;
+      expect((await api("POST", `${at}/pulls/1/review`, "bob")).status).toBe(202);
+      for (let i = 0; i < 100 && (await api("GET", `${at}/pulls/1`)).json.comments.length < 2; i++) await Bun.sleep(50);
+      expect(seen[0]!.body.model).toBe("own-model");
+      expect(seen[0]!.body.auth).toContain("repo-key");
+      const pull = await api("GET", `${at}/pulls/1`);
+      expect(pull.json.ai).toMatchObject({ source: "repo", model: "own-model" });
+      expect(pull.json.comments.at(-1).body).toContain("model `own-model`");
+      expect((await api("PUT", `${at}/ovc-ai`, "alice", { model: null })).json).toMatchObject({ source: "server", model: "fake-model", hasKey: false });
     });
 
     test("a provider error is shown, and the pull request still opens", async () => {

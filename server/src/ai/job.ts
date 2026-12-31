@@ -5,9 +5,10 @@ import { fileDiffs } from "../store/diff.ts";
 import { readCommit } from "../store/history.ts";
 import { mergeBase } from "@ovc/shared/core/merge.ts";
 import type { PullDoc, RepoDoc } from "../auth/model.ts";
+import { open as unseal } from "../auth/seal.ts";
 import type { Auth } from "../auth/service.ts";
 import type { StoreProvider } from "../store/types.ts";
-import type { AiConfig } from "./providers.ts";
+import { checkPublicUrl, type AiConfig } from "./providers.ts";
 import { review, type Review } from "./reviewer.ts";
 
 /** Comments by ovc-ai carry no user: this id stands in for one. */
@@ -40,12 +41,29 @@ export class AiReviewer {
   constructor(
     private auth: Auth,
     private provider: StoreProvider,
+    /** the server's model (OVC_AI_*), used by repositories without their own */
     readonly config: AiConfig | null,
   ) {}
 
+  /** Where a repository's API key is sealed: a sealed key copied to another repository won't open. */
+  static keyContext = (repo: RepoDoc) => `${repo._id.toHexString()}/ovc-ai`;
+
+  /** The repository's own model when it has one, else the server's; null = no model. */
+  configFor(repo: RepoDoc): AiConfig | null {
+    const own = repo.ai;
+    if (!own) return this.config;
+    let apiKey: string | undefined;
+    if (own.keySealed) {
+      const secret = this.auth.opts.secretsKey;
+      if (!secret) throw new Error("the server can't read this repository's API key (OVC_SECRETS_KEY is not set)");
+      apiKey = unseal(own.keySealed, secret, AiReviewer.keyContext(repo));
+    }
+    return { provider: own.provider, model: own.model, baseUrl: own.baseUrl, apiKey };
+  }
+
   /** Claims the review of `pull` at its current head; false when one is already running. */
   async start(repo: RepoDoc, pull: PullDoc): Promise<boolean> {
-    const config = this.config;
+    const config = this.configFor(repo);
     if (!config) return false;
     const store = await this.provider.open(repo._id.toHexString());
     const [base, head] = [await store.getRef(pull.base), await store.getRef(pull.head)];
@@ -69,6 +87,7 @@ export class AiReviewer {
       const treeHash = (await load(head)).treeHash;
       const { files } = await fileDiffs(store, ancestor && (await load(ancestor)).treeHash, treeHash);
       if (!files.length) throw new Error("there are no changes to review");
+      if (repo.ai) await checkPublicUrl(config.baseUrl);
       const result = await review(config, { title: pull.title, body: pull.body, files, store, treeHash });
       // the repository or pull request may be gone by now
       if (!(await this.auth.c.pulls.findOne({ _id: pull._id }))) return;

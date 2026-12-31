@@ -2,6 +2,8 @@
 // (OpenAI, OpenRouter, Ollama, LM Studio, vLLM, ...) and Anthropic's messages.
 
 import Anthropic from "@anthropic-ai/sdk";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
 
 export type AiConfig = {
   provider: "openai" | "anthropic";
@@ -24,6 +26,63 @@ export function readAiConfig(env: Record<string, string | undefined> = process.e
   const model = env.OVC_AI_MODEL || (provider === "anthropic" ? "claude-opus-5-6" : "");
   if (!model || !(apiKey || baseUrl)) return null;
   return { provider, model, baseUrl, apiKey };
+}
+
+/** Checks a base URL typed by a user: http(s) only, no trailing slash; "" = the provider's own API. */
+export function cleanBaseUrl(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  if (typeof value !== "string" || value.length > 500) throw new Error("baseUrl: a URL of at most 500 characters");
+  let url: URL;
+  try {
+    url = new URL(value.trim());
+  } catch {
+    throw new Error("baseUrl: not a valid URL");
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("baseUrl: must start with http:// or https://");
+  if (url.username || url.password) throw new Error("baseUrl: put the key in the API key field, not in the URL");
+  return url.toString().replace(/\/+$/, "");
+}
+
+function isPrivateIp(ip: string): boolean {
+  const v4 = ip.startsWith("::ffff:") ? ip.slice(7) : ip;
+  if (isIP(v4) === 4) {
+    const [a, b] = v4.split(".").map(Number) as [number, number];
+    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b < 128) || (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b < 32) || (a === 192 && b === 168) || a >= 224;
+  }
+  const x = ip.toLowerCase();
+  return x === "::" || x === "::1" || /^f[cd]/.test(x) || /^fe[89ab]/.test(x);
+}
+
+/**
+ * A base URL typed by a repository owner makes this server send requests there. Unless
+ * OVC_AI_ALLOW_PRIVATE_URLS=1 (a local Ollama in development), it must not point inside the network.
+ */
+export async function checkPublicUrl(baseUrl: string | undefined, env: Record<string, string | undefined> = process.env) {
+  if (!baseUrl || env.OVC_AI_ALLOW_PRIVATE_URLS === "1") return;
+  const host = new URL(baseUrl).hostname.replace(/^\[|\]$/g, "");
+  const ips = isIP(host) ? [host] : (await lookup(host, { all: true }).catch(() => [])).map((a) => a.address);
+  if (!ips.length) throw new Error(`can't resolve ${host}`);
+  if (ips.some(isPrivateIp)) throw new Error(`${host} is a private address; this server only calls public AI providers`);
+}
+
+/** The models a provider offers, from its GET /models; sorted by id. */
+export async function listModels(config: Omit<AiConfig, "model">): Promise<string[]> {
+  await checkPublicUrl(config.baseUrl);
+  const anthropic = config.provider === "anthropic";
+  const base = config.baseUrl ?? (anthropic ? "https://api.anthropic.com" : "https://api.openai.com/v1");
+  const url = anthropic ? `${base}/v1/models?limit=1000` : `${base}/models`;
+  const headers: Record<string, string> = anthropic
+    ? { "anthropic-version": "2023-06-01", ...(config.apiKey ? { "x-api-key": config.apiKey } : {}) }
+    : config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {};
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(15_000), redirect: "error" });
+  if (!res.ok) throw new Error(`the AI provider answered ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const data = (await res.json().catch(() => null)) as { data?: { id?: unknown }[]; models?: { name?: unknown }[] } | null;
+  // OpenAI-style { data: [{ id }] }; Ollama's native { models: [{ name }] } as a fallback
+  const ids = [...(data?.data ?? []).map((m) => m.id), ...(data?.models ?? []).map((m) => m.name)];
+  const models = [...new Set(ids.filter((id): id is string => typeof id === "string" && id.length > 0))];
+  if (!models.length) throw new Error("the AI provider listed no models");
+  return models.sort();
 }
 
 export type ToolSpec = { name: string; description: string; parameters: { type: "object"; properties: Record<string, unknown>; required: string[] } };
@@ -55,6 +114,7 @@ function openaiChat(config: AiConfig, system: string, user: string, tools: ToolS
         headers: { "Content-Type": "application/json", ...(config.apiKey ? { Authorization: `Bearer ${config.apiKey}` } : {}) },
         body,
         signal: AbortSignal.timeout(TIMEOUT_MS),
+        redirect: "error",
       });
       if (res.ok) return res.json();
       if (attempt < 2 && (res.status === 429 || res.status >= 500)) {

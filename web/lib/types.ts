@@ -114,12 +114,22 @@ export interface PullComment {
 /** GET|PUT /repos/:owner/:repo/ovc-ai */
 export interface AiSettingsReply {
   enabled: boolean;
-  /** the server has a model */
+  /** a model is set, the repository's own or the server's */
   configured: boolean;
-  provider: string | null;
+  /** whose model reviews */
+  source: "repo" | "server" | null;
+  provider: AiProvider | null;
   model: string | null;
+  /** the repository's own base URL; null = the provider's own API */
+  baseUrl: string | null;
+  /** the repository has an API key saved (it is never sent back) */
+  hasKey: boolean;
+  /** the server's model, used when the repository has none */
+  serverModel: { provider: AiProvider; model: string } | null;
   canManage: boolean;
 }
+
+export type AiProvider = "openai" | "anthropic";
 
 /** `ai` on GET /repos/:owner/:repo/pulls/:number */
 export interface PullAi {
