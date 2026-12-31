@@ -1,6 +1,6 @@
 # Plan: ovc Actions (giống GitHub Actions)
 
-Trạng thái: **chưa bắt đầu** · Viết lại ngày: 2026-12-31
+Trạng thái: **giai đoạn 1 và 2 chạy được ở local** (dùng Docker, chưa có k8s và Helm) · Cập nhật: 2026-12-31 · Xem `docs/actions.md`
 
 ## Mục tiêu
 

@@ -1,6 +1,6 @@
 # Giao thức giữa actions/runner và server
 
-Quan sát với `actions/runner` 2.339.1, server giả ở `server/src/actions/spike.ts` (2026-12-31).
+Quan sát với `actions/runner` 2.339.1, server ở `server/src/actions/runner.ts` (2026-12-31).
 Đây là giao thức nội bộ của GitHub: nâng phiên bản runner thì phải chạy lại thử nghiệm.
 
 ## Khởi động runner
@@ -32,20 +32,11 @@ Quan sát với `actions/runner` 2.339.1, server giả ở `server/src/actions/s
 `acquirejob` phải trả `messageType: "RunnerJobRequest"`, endpoint `SystemVssConnection`, và hai biến
 `system.github.results_endpoint` (thiếu thì không gửi log) và `system.github.launch_endpoint`
 (thiếu thì không tải được action). `inputs` và `contextData` dùng định dạng token riêng của runner;
-xem `map` và `dict` trong `spike.ts`.
+xem `token` và `contextData` trong `workflow.ts`. `planId` và `jobId` phải là GUID.
 
-## Chạy lại
+## Cái bẫy đã gặp
 
-```bash
-bun server/src/actions/spike.ts
-docker run --rm ghcr.io/actions/actions-runner:2.339.1 ./run.sh --jitconfig "$(cat /tmp/ovc-jitconfig)"
-```
-
-Kết quả: job gồm `run:` và `actions/setup-node@v4` kết thúc `succeeded`, log về đủ.
-
-## Chưa làm
-
-- Xác thực: server giả không kiểm tra chữ ký hay token.
-- Chưa thử trên Linux không phải Docker Desktop (ở đó cần đặt `BASE_URL`).
-- Task 0.3 (artifacts, cache) và 0.4 (pod trên VPS).
-- Không chạy runner.server như task 0.1 đề ra: đọc mã nguồn runner là đủ.
+- `serverUrl` và `serverUrlV2` phải kết thúc bằng `/`, nếu không runner bỏ mất đoạn cuối của đường dẫn.
+- Lời gọi `runnerresolve/actions` luôn đi từ gốc host, không giữ đường dẫn của server.
+- Long-poll phải ngắn hơn thời gian Bun đóng kết nối rảnh (10 giây).
+- Tin hủy job phải mang đúng `jobId` đã cấp.
