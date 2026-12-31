@@ -1,6 +1,8 @@
 import { connect, createServer } from "net";
 import { mkdirSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "fs";
 import { createHash } from "crypto";
+import { stat } from "fs/promises";
+import { setTimeout as sleep } from "timers/promises";
 import { join } from "path";
 import type Fuse from "@cocalc/fuse-native";
 import { OVC_DIR, SOCK_PATH, PID_PATH, CACHE_DIR, overlappingMount, overlayDir, repoDir } from "@ovc/shared/core/ipc.ts";
@@ -119,6 +121,7 @@ async function handleMount(remote: string, mountpoint: string, entries?: TreeEnt
           entryTimeout: KERNEL_CACHE_S,
           attrTimeout: KERNEL_CACHE_S,
         });
+  const underneath = (await stat(mountpoint)).dev;
   return new Promise((resolve) => {
     // fuse-native never calls back when the native mount fails (seen with macFUSE/FSKit),
     // so give up after a while instead of leaving `ovc clone` hanging.
@@ -126,14 +129,32 @@ async function handleMount(remote: string, mountpoint: string, entries?: TreeEnt
       () => resolve({ ok: false, error: `mount timed out after ${MOUNT_TIMEOUT_MS / 1000}s (see daemon log / macFUSE setup)` }),
       MOUNT_TIMEOUT_MS,
     );
-    fuse.mount((err) => {
-      clearTimeout(timer);
-      if (err) return resolve({ ok: false, error: String(err) });
+    fuse.mount(async (err) => {
+      if (err) {
+        clearTimeout(timer);
+        return resolve({ ok: false, error: String(err) });
+      }
       mounts.set(mountpoint, { remote, mountpoint, fuse, checkout });
       saveMounts();
+      // macFUSE/FSKit calls back before the mount is visible; replying then lets `ovc remote add`
+      // return while files written next still land in the folder underneath, so the first commit
+      // misses them. Wait until the path is served by the mount.
+      await untilMounted(mountpoint, underneath);
+      clearTimeout(timer);
       resolve({ ok: true });
     });
   });
+}
+
+/**
+ * Resolves once `mountpoint` is on a different device than the folder it covers. Async stat on
+ * purpose: it runs off the JS thread, which must stay free to answer the mount's getattr.
+ */
+async function untilMounted(mountpoint: string, underneath: number) {
+  for (let i = 0; i < 100; i++) {
+    if ((await stat(mountpoint).catch(() => null))?.dev !== underneath) return;
+    await sleep(50);
+  }
 }
 
 async function handleUnmount(mountpoint: string, forget = true): Promise<Response> {
