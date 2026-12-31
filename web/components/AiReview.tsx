@@ -28,14 +28,16 @@ function useAction() {
   return { error, busy, run };
 }
 
-const PROVIDERS: { value: AiProvider; label: string; hint: string }[] = [
-  { value: "openai", label: "OpenAI format", hint: "OpenAI, OpenRouter, Groq, Ollama, LM Studio, vLLM… Empty URL = https://api.openai.com/v1" },
-  { value: "anthropic", label: "Anthropic format", hint: "Anthropic or a compatible gateway. Empty URL = https://api.anthropic.com" },
+const PROVIDERS: { value: AiProvider; label: string; hint: string; url: string; key: string }[] = [
+  { value: "openai", label: "OpenAI", hint: "OpenAI, or any compatible server: OpenRouter, Groq, Ollama, LM Studio, vLLM…", url: "https://api.openai.com/v1", key: "sk-…" },
+  { value: "anthropic", label: "Anthropic", hint: "Anthropic, or a compatible gateway.", url: "https://api.anthropic.com", key: "sk-ant-…" },
+  { value: "gemini", label: "Google Gemini", hint: "A key from Google AI Studio (aistudio.google.com/apikey).", url: "https://generativelanguage.googleapis.com/v1beta/openai", key: "AIza…" },
 ];
+const providerLabel = (p: string | null) => PROVIDERS.find((x) => x.value === p)?.label ?? p;
 
 export function AiSettings({ owner, repo, settings }: { owner: string; repo: string; settings: AiSettingsReply }) {
   const { error, busy, run } = useAction();
-  const { enabled, configured, model, provider, source, canManage, serverModel } = settings;
+  const { enabled, model, provider, source, canManage, serverModel } = settings;
   const path = `${repoApiPath(owner, repo)}/ovc-ai`;
   return (
     <>
@@ -43,38 +45,35 @@ export function AiSettings({ owner, repo, settings }: { owner: string; repo: str
         <b>ovc-ai code review</b>
         <p className="dim sm">
           ovc-ai reviews each new pull request and comments on it. It can read this repository&apos;s files and sends the changes to the
-          model below. It never merges or changes code.
+          model you choose. It never merges or changes code.
         </p>
-        {configured ? (
+        {enabled ? (
           <p className="sm">
-            Model: <code>{model}</code> ({provider} format, {source === "repo" ? "this repository's own" : "the server's default"})
+            Reviewing with <code>{model}</code> ({providerLabel(provider)}
+            {source === "server" ? ", the server's model" : ""}).
           </p>
         ) : (
-          <p className="err">No model is set. Choose one below.</p>
+          <p className="sm">
+            Off. {canManage ? "Save a model below to turn reviews on." : "An owner can choose a model to turn reviews on."}
+          </p>
         )}
-        <p className="sm">
-          Reviews are <b>{enabled ? "on" : "off"}</b> for this repository.
-        </p>
         {error && <p className="err" role="alert">{error}</p>}
-        {canManage ? (
+        {canManage && (
           <div className="row">
-            <Button variant={enabled ? "danger" : "fill"} disabled={busy} onClick={() => run(() => request("PUT", path, { enabled: !enabled }))}>
-              {enabled ? "Turn off" : "Turn on"}
-            </Button>
+            {serverModel && source !== "server" && (
+              <Button disabled={busy} onClick={() => run(() => request("PUT", path, { model: "server" }))}>
+                Use the server&apos;s model ({serverModel.model})
+              </Button>
+            )}
+            {enabled && (
+              <Button variant="danger" disabled={busy} onClick={() => run(() => request("PUT", path, { model: null }))}>
+                Stop reviews
+              </Button>
+            )}
           </div>
-        ) : (
-          <small>Only an owner can change this.</small>
         )}
       </div>
       {canManage && <AiModelForm key={`${provider}|${model}|${settings.baseUrl}|${settings.hasKey}`} path={path} settings={settings} />}
-      {canManage && source === "repo" && serverModel && (
-        <p className="dim sm">
-          The server&apos;s default is <code>{serverModel.model}</code>.{" "}
-          <button type="button" className="link" disabled={busy} onClick={() => run(() => request("PUT", path, { model: null }))}>
-            Use it instead
-          </button>
-        </p>
-      )}
     </>
   );
 }
@@ -92,7 +91,7 @@ function AiModelForm({ path, settings }: { path: string; settings: AiSettingsRep
   const [loading, setLoading] = useState(false);
   // the saved key is kept only while the provider and URL stay the same (the server checks too)
   const keySaved = own && settings.hasKey && provider === settings.provider && baseUrl.trim().replace(/\/+$/, "") === (settings.baseUrl ?? "");
-  const hint = PROVIDERS.find((p) => p.value === provider)!.hint;
+  const info = PROVIDERS.find((p) => p.value === provider)!;
 
   async function loadModels() {
     setLoading(true);
@@ -124,9 +123,9 @@ function AiModelForm({ path, settings }: { path: string; settings: AiSettingsRep
       <b>Model</b>
       <p className="dim sm">Use your own provider and key for this repository. The key is stored encrypted and never shown again.</p>
       <label>
-        API format
+        Provider
         <Select value={provider} onValueChange={(v) => changeSource(() => setProvider(v as AiProvider))}>
-          <SelectTrigger className="sel" aria-label="API format" />
+          <SelectTrigger className="sel" aria-label="Provider" />
           <SelectContent>
             {PROVIDERS.map((p) => (
               <SelectItem key={p.value} value={p.value}>
@@ -135,7 +134,7 @@ function AiModelForm({ path, settings }: { path: string; settings: AiSettingsRep
             ))}
           </SelectContent>
         </Select>
-        <small>{hint}</small>
+        <small>{info.hint}</small>
       </label>
       <label>
         Base URL
@@ -143,9 +142,10 @@ function AiModelForm({ path, settings }: { path: string; settings: AiSettingsRep
           type="url"
           value={baseUrl}
           onChange={(e) => changeSource(() => setBaseUrl(e.target.value))}
-          placeholder={provider === "anthropic" ? "https://api.anthropic.com" : "https://openrouter.ai/api/v1"}
+          placeholder={info.url}
           maxLength={500}
         />
+        <small>Leave empty for {info.url}</small>
       </label>
       <label>
         API key
@@ -154,7 +154,7 @@ function AiModelForm({ path, settings }: { path: string; settings: AiSettingsRep
           autoComplete="off"
           value={apiKey}
           onChange={(e) => setApiKey(e.target.value)}
-          placeholder={keySaved ? "Saved. Type a new key to replace it" : "sk-…"}
+          placeholder={keySaved ? "Saved. Type a new key to replace it" : info.key}
           maxLength={1000}
         />
         <small>Leave empty for a local server that needs none.</small>
@@ -174,7 +174,7 @@ function AiModelForm({ path, settings }: { path: string; settings: AiSettingsRep
               </SelectContent>
             </Select>
           ) : (
-            <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="gpt-5.1, claude-opus-5-6, qwen3:8b…" maxLength={200} required />
+            <Input value={model} onChange={(e) => setModel(e.target.value)} placeholder="gpt-5.1, claude-opus-5-6, gemini-3.5-flash…" maxLength={200} required />
           )}
           <Button type="button" disabled={loading} onClick={loadModels}>
             {loading ? "Loading…" : models ? "Reload" : "Load models"}
@@ -190,7 +190,7 @@ function AiModelForm({ path, settings }: { path: string; settings: AiSettingsRep
       {error && <p className="err" role="alert">{error}</p>}
       <div className="row">
         <Button type="submit" variant="fill" disabled={busy || !model.trim()}>
-          {busy ? "Saving…" : "Save model"}
+          {busy ? "Saving…" : settings.enabled ? "Save model" : "Save and turn on reviews"}
         </Button>
       </div>
     </form>

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { MongoClient } from "mongodb";
 import { Repository } from "@ovc/shared/storage/repository.ts";
 import { push } from "@ovc/shared/storage/sync.ts";
-import { checkPublicUrl, cleanBaseUrl, listModels, readAiConfig } from "../src/ai/providers.ts";
+import { checkPublicUrl, cleanBaseUrl, defaultBaseUrl, listModels, readAiConfig } from "../src/ai/providers.ts";
 import { renderDiff } from "../src/ai/reviewer.ts";
 import { isSensitive } from "../src/ai/tools.ts";
 import { Auth } from "../src/auth/service.ts";
@@ -64,6 +64,7 @@ const model = Bun.serve({
     const path = new URL(req.url).pathname;
     if (req.method === "GET" && path.endsWith("/models")) {
       seen.push({ path, body: { auth: req.headers.get("authorization") ?? req.headers.get("x-api-key") } });
+      if (path.startsWith("/v1beta/")) return Response.json({ object: "list", data: [{ id: "models/gemini-x" }] });
       return Response.json({ data: [{ id: "model-b" }, { id: "model-a" }] });
     }
     const body = (await req.json()) as any;
@@ -92,13 +93,19 @@ const model = Bun.serve({
 });
 afterAll(() => model.stop(true));
 
+test("gemini is OpenAI's format at Google's URL", () => {
+  expect(readAiConfig({ OVC_AI_PROVIDER: "gemini", OVC_AI_MODEL: "gemini-3.5-flash", OVC_AI_API_KEY: "k" })).toMatchObject({ provider: "gemini" });
+  expect(defaultBaseUrl("gemini")).toBe("https://generativelanguage.googleapis.com/v1beta/openai");
+});
+
 test("lists a provider's models in both formats, with the key", async () => {
   process.env.OVC_AI_ALLOW_PRIVATE_URLS = "1";
   try {
     seen.length = 0;
     expect(await listModels({ provider: "openai", baseUrl: `http://localhost:${model.port}/v1`, apiKey: "k1" })).toEqual(["model-a", "model-b"]);
     expect(await listModels({ provider: "anthropic", baseUrl: `http://localhost:${model.port}`, apiKey: "k2" })).toEqual(["model-a", "model-b"]);
-    expect(seen.map((x) => [x.path, x.body.auth])).toEqual([["/v1/models", "Bearer k1"], ["/v1/models", "k2"]]);
+    expect(await listModels({ provider: "gemini", baseUrl: `http://localhost:${model.port}/v1beta/openai`, apiKey: "k3" })).toEqual(["gemini-x"]);
+    expect(seen.map((x) => [x.path, x.body.auth])).toEqual([["/v1/models", "Bearer k1"], ["/v1/models", "k2"], ["/v1beta/openai/models", "Bearer k3"]]);
   } finally {
     delete process.env.OVC_AI_ALLOW_PRIVATE_URLS;
   }
@@ -114,7 +121,7 @@ const s3cfg = {
   secretAccessKey: process.env.OVC_TEST_S3_SECRET ?? "ovctest-secret",
 };
 
-for (const provider of ["openai", "anthropic"] as const) {
+for (const provider of ["openai", "anthropic", "gemini"] as const) {
   describe.skipIf(!MONGO)(`ovc-ai on pull requests (${provider} format)`, () => {
     let server: ReturnType<typeof createServer>;
     let store: Awaited<ReturnType<typeof cloudProvider>>;
@@ -145,7 +152,7 @@ for (const provider of ["openai", "anthropic"] as const) {
         provider,
         model: "fake-model",
         apiKey: "test-key",
-        baseUrl: `http://localhost:${model.port}${provider === "openai" ? "/v1" : ""}`,
+        baseUrl: `http://localhost:${model.port}${provider === "anthropic" ? "" : "/v1"}`,
       });
       base = `http://localhost:${server.port}`;
       for (const username of ["alice", "bob"]) {
@@ -194,8 +201,9 @@ for (const provider of ["openai", "anthropic"] as const) {
       await Bun.sleep(200);
       expect(seen).toHaveLength(0);
       expect((await api("POST", `${at}/pulls/1/review`)).status).toBe(400);
-      expect((await api("PUT", `${at}/ovc-ai`, "bob", { enabled: true })).status).toBe(403);
-      expect((await api("PUT", `${at}/ovc-ai`, "alice", { enabled: true })).json).toMatchObject({ enabled: true, configured: true });
+      expect((await api("GET", `${at}/ovc-ai`)).json).toMatchObject({ enabled: false, source: null, model: null, serverModel: { model: "fake-model" } });
+      expect((await api("PUT", `${at}/ovc-ai`, "bob", { model: "server" })).status).toBe(403);
+      expect((await api("PUT", `${at}/ovc-ai`, "alice", { model: "server" })).json).toMatchObject({ enabled: true, source: "server", model: "fake-model" });
     });
 
     test("review reads a file, then comments as ovc-ai", async () => {
@@ -209,7 +217,7 @@ for (const provider of ["openai", "anthropic"] as const) {
     });
 
     test("an owner sets the repository's own model; the key is sealed and never returned", async () => {
-      const own = { provider, baseUrl: `http://localhost:${model.port}${provider === "openai" ? "/v1" : ""}`, model: "own-model", apiKey: "repo-key" };
+      const own = { provider, baseUrl: `http://localhost:${model.port}${provider === "anthropic" ? "" : "/v1"}`, model: "own-model", apiKey: "repo-key" };
       expect((await api("PUT", `${at}/ovc-ai`, "bob", { model: own })).status).toBe(403);
       expect((await api("POST", `${at}/ovc-ai/models`, "bob", own)).status).toBe(403);
       expect((await api("POST", `${at}/ovc-ai/models`, "alice", own)).json.models).toEqual(["model-a", "model-b"]);
@@ -229,7 +237,7 @@ for (const provider of ["openai", "anthropic"] as const) {
       const pull = await api("GET", `${at}/pulls/1`);
       expect(pull.json.ai).toMatchObject({ source: "repo", model: "own-model" });
       expect(pull.json.comments.at(-1).body).toContain("model `own-model`");
-      expect((await api("PUT", `${at}/ovc-ai`, "alice", { model: null })).json).toMatchObject({ source: "server", model: "fake-model", hasKey: false });
+      expect((await api("PUT", `${at}/ovc-ai`, "alice", { model: "server" })).json).toMatchObject({ enabled: true, source: "server", model: "fake-model", hasKey: false });
     });
 
     test("a provider error is shown, and the pull request still opens", async () => {
@@ -243,6 +251,12 @@ for (const provider of ["openai", "anthropic"] as const) {
       }
       expect(r.ai.review.error).toContain("401");
       expect(r.comments).toHaveLength(0);
+    });
+
+    test("null stops reviews and forgets the repository's model", async () => {
+      failing = false;
+      expect((await api("PUT", `${at}/ovc-ai`, "alice", { model: null })).json).toMatchObject({ enabled: false, source: null, hasKey: false });
+      expect((await api("POST", `${at}/pulls/2/review`, "bob")).status).toBe(400);
     });
   });
 }

@@ -39,7 +39,7 @@ export function AiReviewer({ owner, repo, number, open, headSha, ai }: { owner: 
     }
   }
 
-  if (!ai.enabled || !ai.configured) return <p className="dim sm">{ai.enabled ? "No model chosen: pick one in Settings → ovc-ai" : "ovc-ai is off for this repository"}</p>;
+  if (!ai.enabled || !ai.configured) return <p className="dim sm">"ovc-ai is off: an owner can choose a model in Settings → ovc-ai"</p>;
   return (
     <>
       <div className="reviewer">

@@ -7,7 +7,7 @@ import { EMPTY_HASH, sha256 } from "@ovc/shared/core/hash.ts";
 import { ancestors, mergeBase, mergeTrees } from "@ovc/shared/core/merge.ts";
 import type { Actions } from "./actions/service.ts";
 import { AiReviewer } from "./ai/job.ts";
-import { checkPublicUrl, cleanBaseUrl, listModels } from "./ai/providers.ts";
+import { AI_PROVIDERS, checkPublicUrl, cleanBaseUrl, listModels, type AiProvider } from "./ai/providers.ts";
 import { computeFileChanges } from "@ovc/shared/storage/changes.ts";
 import type { ChangesetV2, Commit } from "@ovc/shared/storage/objects.ts";
 import type { PullDoc, PullState, RepoAiDoc, RepoDoc } from "./auth/model.ts";
@@ -178,9 +178,9 @@ async function describe(auth: Auth, docs: PullDoc[]) {
   }));
 }
 
-function aiProvider(value: unknown): "openai" | "anthropic" {
-  if (value !== "openai" && value !== "anthropic") throw new HttpError(400, 'provider: "openai" or "anthropic"');
-  return value;
+function aiProvider(value: unknown): AiProvider {
+  if (!AI_PROVIDERS.includes(value as AiProvider)) throw new HttpError(400, `provider: one of ${AI_PROVIDERS.join(", ")}`);
+  return value as AiProvider;
 }
 
 function parseBaseUrl(value: unknown): string | undefined {
@@ -197,7 +197,7 @@ function parseBaseUrl(value: unknown): string | undefined {
  * a key is never sent to a host it wasn't typed for.
  */
 function aiModelInput(value: unknown, repo: RepoDoc, secretsKey: string | undefined): RepoAiDoc {
-  if (!value || typeof value !== "object") throw new HttpError(400, "model: an object, or null for the server's model");
+  if (!value || typeof value !== "object") throw new HttpError(400, 'model: {provider, model, baseUrl?, apiKey?}, "server" or null');
   const b = value as Record<string, unknown>;
   const provider = aiProvider(b.provider);
   const model = typeof b.model === "string" ? b.model.trim() : "";
@@ -227,7 +227,8 @@ function aiModelInput(value: unknown, repo: RepoDoc, secretsKey: string | undefi
  *   GET|POST /repos/:owner/:repo/pulls         GET|PATCH /repos/:owner/:repo/pulls/:number
  *   POST /repos/:owner/:repo/pulls/:number/comments|merge|review
  *   PUT /repos/:owner/:repo/pulls/:number/assignees  (PUT {assignees: [username]}: writers)
- *   GET|PUT /repos/:owner/:repo/ovc-ai            (PUT {enabled?, model?}: owners only)
+ *   GET|PUT /repos/:owner/:repo/ovc-ai            (PUT {model}: owners only; a model turns reviews on, null off,
+ *                                                  "server" uses the server's model)
  *   POST /repos/:owner/:repo/ovc-ai/models        ({provider, baseUrl?, apiKey?}: owners only)
  */
 export async function pullRoutes(
@@ -262,13 +263,16 @@ export async function pullRoutes(
 
     const aiSettings = (r: RepoDoc) => {
       const own = r.ai;
+      const enabled = r.aiReview === true && (own !== undefined || ai.config !== null);
+      // the server's model only counts once an owner chose it
+      const used = own ?? (enabled ? ai.config : null);
       return {
-        enabled: r.aiReview === true,
-        configured: own !== undefined || ai.config !== null,
-        /** whose model reviews: the repository's own, the server's, or none */
-        source: own ? ("repo" as const) : ai.config ? ("server" as const) : null,
-        provider: own?.provider ?? ai.config?.provider ?? null,
-        model: own?.model ?? ai.config?.model ?? null,
+        enabled,
+        configured: used !== null,
+        /** whose model reviews: the repository's own, the server's, or none (off) */
+        source: own ? ("repo" as const) : enabled ? ("server" as const) : null,
+        provider: used?.provider ?? null,
+        model: used?.model ?? null,
         baseUrl: own ? (own.baseUrl ?? null) : null,
         hasKey: own ? own.keySealed !== undefined : false,
         serverModel: ai.config ? { provider: ai.config.provider, model: ai.config.model } : null,
@@ -285,19 +289,18 @@ export async function pullRoutes(
       case "PUT ovc-ai": {
         const b = await input();
         requireOwner();
-        if (b.enabled !== undefined && typeof b.enabled !== "boolean") throw new HttpError(400, "enabled: true or false");
-        const set: Partial<RepoDoc> = {};
-        const unset: Record<string, ""> = {};
-        if (typeof b.enabled === "boolean") set.aiReview = b.enabled;
-        if (b.model === null) unset.ai = ""; // back to the server's model
-        else if (b.model !== undefined) {
-          set.ai = aiModelInput(b.model, repo, auth.opts.secretsKey);
-          await checkPublicUrl(set.ai.baseUrl).catch((e) => {
+        if (b.model === null) {
+          await auth.c.repos.updateOne({ _id: repo._id }, { $set: { aiReview: false }, $unset: { ai: "" } });
+        } else if (b.model === "server") {
+          if (!ai.config) throw new HttpError(400, "the server has no model of its own");
+          await auth.c.repos.updateOne({ _id: repo._id }, { $set: { aiReview: true }, $unset: { ai: "" } });
+        } else {
+          const own = aiModelInput(b.model, repo, auth.opts.secretsKey);
+          await checkPublicUrl(own.baseUrl).catch((e) => {
             throw new HttpError(400, `baseUrl: ${(e as Error).message}`);
           });
+          await auth.c.repos.updateOne({ _id: repo._id }, { $set: { aiReview: true, ai: own } });
         }
-        if (!Object.keys(set).length && !Object.keys(unset).length) throw new HttpError(400, "nothing to change: send enabled or model");
-        await auth.c.repos.updateOne({ _id: repo._id }, { ...(Object.keys(set).length ? { $set: set } : {}), ...(Object.keys(unset).length ? { $unset: unset } : {}) });
         const updated = (await auth.c.repos.findOne({ _id: repo._id }))!;
         return json({ ...aiSettings(updated), canManage: true });
       }
@@ -340,7 +343,7 @@ export async function pullRoutes(
         if (!canWrite) throw new HttpError(403, "write access required to start a review");
         const pull = await find();
         if (pull.state !== "open") throw new HttpError(400, `the pull request is ${pull.state}`);
-        if (!repo.aiReview) throw new HttpError(400, "ovc-ai is off for this repository: an owner can turn it on in Settings");
+        if (!repo.aiReview) throw new HttpError(400, "ovc-ai is off for this repository: an owner can choose a model in Settings");
         if (!repo.ai && !ai.config) throw new HttpError(400, "no AI model is set: an owner can choose one in Settings");
         if (!(await ai.start(repo, pull))) throw new HttpError(409, "a review is already running, or a branch is missing");
         return json({ ok: true }, 202);

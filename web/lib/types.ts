@@ -129,7 +129,7 @@ export interface AiSettingsReply {
   canManage: boolean;
 }
 
-export type AiProvider = "openai" | "anthropic";
+export type AiProvider = "openai" | "anthropic" | "gemini";
 
 /** `ai` on GET /repos/:owner/:repo/pulls/:number */
 export interface PullAi {

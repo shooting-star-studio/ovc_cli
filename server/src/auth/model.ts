@@ -62,14 +62,14 @@ export type RepoDoc = {
   nameKey: string;
   defaultBranch: string;
   createdAt: Date;
-  /** ovc-ai reviews this repository's pull requests; code is sent to the configured model */
+  /** ovc-ai reviews this repository's pull requests; true once an owner chose a model */
   aiReview?: boolean;
-  /** the repository's own model for ovc-ai; unset = the server's (OVC_AI_*) */
+  /** the repository's own model for ovc-ai; unset with aiReview = the server's (OVC_AI_*) */
   ai?: RepoAiDoc;
 };
 
 /** `keySealed` is the API key encrypted with OVC_SECRETS_KEY (see seal.ts); it is never returned. */
-export type RepoAiDoc = { provider: "openai" | "anthropic"; model: string; baseUrl?: string; keySealed?: string };
+export type RepoAiDoc = { provider: "openai" | "anthropic" | "gemini"; model: string; baseUrl?: string; keySealed?: string };
 
 export type MemberDoc = { _id: { repo: ObjectId; user: ObjectId }; role: Role; addedAt: Date };
 

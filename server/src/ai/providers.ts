@@ -1,12 +1,18 @@
 // The model behind ovc-ai. Two wire formats cover most providers: OpenAI's chat completions
-// (OpenAI, OpenRouter, Ollama, LM Studio, vLLM, ...) and Anthropic's messages.
+// (OpenAI, Gemini, OpenRouter, Ollama, LM Studio, vLLM, ...) and Anthropic's messages.
 
 import Anthropic from "@anthropic-ai/sdk";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 
+export type AiProvider = "openai" | "anthropic" | "gemini";
+export const AI_PROVIDERS: readonly AiProvider[] = ["openai", "anthropic", "gemini"];
+
+/** Gemini speaks OpenAI's format at this URL; its own API isn't needed. */
+export const GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai";
+
 export type AiConfig = {
-  provider: "openai" | "anthropic";
+  provider: AiProvider;
   model: string;
   /** unset = the provider's own API */
   baseUrl?: string;
@@ -17,15 +23,20 @@ export type AiConfig = {
 /** ovc-ai's configuration from the environment; null (off) until a model and a key or base URL are set. */
 export function readAiConfig(env: Record<string, string | undefined> = process.env): AiConfig | null {
   const provider = env.OVC_AI_PROVIDER || "openai";
-  if (provider !== "openai" && provider !== "anthropic") {
-    console.error(`ovc-ai is off: OVC_AI_PROVIDER must be "openai" or "anthropic", not "${provider}"`);
+  if (!AI_PROVIDERS.includes(provider as AiProvider)) {
+    console.error(`ovc-ai is off: OVC_AI_PROVIDER must be one of ${AI_PROVIDERS.join(", ")}, not "${provider}"`);
     return null;
   }
   const baseUrl = env.OVC_AI_BASE_URL?.replace(/\/+$/, "") || undefined;
   const apiKey = env.OVC_AI_API_KEY || undefined;
   const model = env.OVC_AI_MODEL || (provider === "anthropic" ? "claude-opus-5-6" : "");
   if (!model || !(apiKey || baseUrl)) return null;
-  return { provider, model, baseUrl, apiKey };
+  return { provider: provider as AiProvider, model, baseUrl, apiKey };
+}
+
+/** The URL requests go to when no base URL is set. */
+export function defaultBaseUrl(provider: AiProvider): string {
+  return provider === "anthropic" ? "https://api.anthropic.com" : provider === "gemini" ? GEMINI_URL : "https://api.openai.com/v1";
 }
 
 /** Checks a base URL typed by a user: http(s) only, no trailing slash; "" = the provider's own API. */
@@ -70,7 +81,7 @@ export async function checkPublicUrl(baseUrl: string | undefined, env: Record<st
 export async function listModels(config: Omit<AiConfig, "model">): Promise<string[]> {
   await checkPublicUrl(config.baseUrl);
   const anthropic = config.provider === "anthropic";
-  const base = config.baseUrl ?? (anthropic ? "https://api.anthropic.com" : "https://api.openai.com/v1");
+  const base = config.baseUrl ?? defaultBaseUrl(config.provider);
   const url = anthropic ? `${base}/v1/models?limit=1000` : `${base}/models`;
   const headers: Record<string, string> = anthropic
     ? { "anthropic-version": "2023-06-01", ...(config.apiKey ? { "x-api-key": config.apiKey } : {}) }
@@ -79,7 +90,9 @@ export async function listModels(config: Omit<AiConfig, "model">): Promise<strin
   if (!res.ok) throw new Error(`the AI provider answered ${res.status}: ${(await res.text()).slice(0, 300)}`);
   const data = (await res.json().catch(() => null)) as { data?: { id?: unknown }[]; models?: { name?: unknown }[] } | null;
   // OpenAI-style { data: [{ id }] }; Ollama's native { models: [{ name }] } as a fallback
-  const ids = [...(data?.data ?? []).map((m) => m.id), ...(data?.models ?? []).map((m) => m.name)];
+  const ids = [...(data?.data ?? []).map((m) => m.id), ...(data?.models ?? []).map((m) => m.name)]
+    // Gemini lists "models/gemini-…"; chat takes the bare name
+    .map((id) => (typeof id === "string" ? id.replace(/^models\//, "") : id));
   const models = [...new Set(ids.filter((id): id is string => typeof id === "string" && id.length > 0))];
   if (!models.length) throw new Error("the AI provider listed no models");
   return models.sort();
@@ -101,7 +114,7 @@ export function startChat(config: AiConfig, system: string, user: string, tools:
 }
 
 function openaiChat(config: AiConfig, system: string, user: string, tools: ToolSpec[]): Chat {
-  const url = `${config.baseUrl ?? "https://api.openai.com/v1"}/chat/completions`;
+  const url = `${config.baseUrl ?? defaultBaseUrl(config.provider)}/chat/completions`;
   const messages: unknown[] = [
     { role: "system", content: system },
     { role: "user", content: user },

@@ -5,7 +5,7 @@ Tạo file `server/.env` (đã nằm trong `.gitignore`, đừng commit) rồi c
 
 | Biến | Ý nghĩa |
 |---|---|
-| `OVC_AI_PROVIDER` | `openai` (mặc định, chuẩn chat completions) hoặc `anthropic` (chuẩn messages) |
+| `OVC_AI_PROVIDER` | `openai` (mặc định, chuẩn chat completions), `anthropic` (chuẩn messages) hoặc `gemini` |
 | `OVC_AI_MODEL` | tên model. Bắt buộc với `openai`; `anthropic` mặc định `claude-opus-5-6` |
 | `OVC_AI_BASE_URL` | để trống = API chính hãng. `openai` thường cần đuôi `/v1`; `anthropic` thì không |
 | `OVC_AI_API_KEY` | key. Server local (Ollama, LM Studio) không cần |
@@ -35,16 +35,16 @@ OVC_AI_PROVIDER=anthropic
 OVC_AI_API_KEY=<key>
 ```
 
-## Model riêng cho từng repo
-Chủ repo có thể dùng key và model của mình thay cho model mặc định của server: **Settings** → **ovc-ai** → khung **Model**.
-1. Chọn chuẩn API (OpenAI hoặc Anthropic), nhập Base URL (để trống = API chính hãng) và API key.
-2. Bấm **Load models** để lấy danh sách model từ nhà cung cấp rồi chọn, hoặc gõ thẳng tên model.
-3. Bấm **Save model**. Key được mã hoá bằng `OVC_SECRETS_KEY` (server phải có biến này) và không bao giờ được trả lại. Đổi chuẩn API hoặc Base URL thì key cũ bị bỏ, phải nhập lại.
+## Dùng
+Vào repo → **Settings** → **ovc-ai** (chỉ chủ repo). Mặc định ovc-ai tắt; lưu một model là bật review.
+1. Chọn **Provider**: OpenAI, Anthropic hoặc Google Gemini. Base URL để trống = API chính hãng; với Gemini là `https://generativelanguage.googleapis.com/v1beta/openai` (key lấy ở Google AI Studio). Server tương thích OpenAI khác (OpenRouter, Ollama…) thì chọn OpenAI rồi nhập Base URL.
+2. Nhập API key, bấm **Load models** để lấy danh sách model rồi chọn, hoặc gõ thẳng tên model.
+3. Bấm **Save and turn on reviews**. Key được mã hoá bằng `OVC_SECRETS_KEY` (server phải có biến này) và không bao giờ được trả lại. Đổi provider hoặc Base URL thì key cũ bị bỏ, phải nhập lại.
+4. Nếu server có model riêng (các biến `OVC_AI_*` ở trên), có nút **Use the server's model** để dùng nó thay vì nhập key. **Stop reviews** tắt review và xoá model, key của repo.
 
-Có model riêng thì các biến `OVC_AI_*` ở trên không bắt buộc. Base URL trỏ vào địa chỉ nội bộ (localhost, 10.x, 192.168.x, 169.254.x…) bị chặn để chủ repo không gọi được vào mạng của server. Khi chạy local với Ollama, đặt `OVC_AI_ALLOW_PRIVATE_URLS=1`.
+Sau đó, tạo PR thì review tự chạy. PR có sẵn thì bấm **Review with ovc-ai** ở trang PR (cần quyền ghi).
 
-1. Vào repo → **Settings** → **ovc-ai** → **Turn on** (chỉ chủ repo; mặc định tắt).
-2. Tạo PR: review tự chạy. PR có sẵn thì bấm **Review with ovc-ai** ở trang PR (cần quyền ghi).
+Base URL trỏ vào địa chỉ nội bộ (localhost, 10.x, 192.168.x, 169.254.x…) bị chặn để chủ repo không gọi được vào mạng của server. Khi chạy local với Ollama, đặt `OVC_AI_ALLOW_PRIVATE_URLS=1` (`dev.sh` đã bật sẵn).
 
 ## Cần biết
 - Model phải hỗ trợ **tool calling**.
