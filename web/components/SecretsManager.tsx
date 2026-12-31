@@ -6,6 +6,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { repoApiPath, request } from "@/lib/client";
+import { parseEnv } from "@/lib/env";
 import type { Secret, Variable } from "@/lib/types";
 import { Icon } from "./app/bits";
 import { When } from "./ui";
@@ -22,6 +23,7 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
   const [kind, setKind] = useState<Kind>("secrets");
   const [draft, setDraft] = useState<Draft>(EMPTY);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
   const one = kind === "secrets" ? "secret" : "variable";
   const entries: (Secret & { value?: string })[] = kind === "secrets" ? secrets : variables;
@@ -30,14 +32,53 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
   async function run(key: string, fn: () => Promise<unknown>) {
     setBusy(key);
     setError("");
+    setNotice("");
     try {
       await fn();
-      router.refresh();
     } catch (err) {
       setError((err as Error).message);
     } finally {
+      // also after a failure: a pasted list may have been saved in part
+      router.refresh();
       setBusy(null);
     }
+  }
+
+  /** Pasting `KEY=value` lines into the name field adds them all; a name alone pastes as usual. */
+  function paste(e: React.ClipboardEvent<HTMLInputElement>) {
+    const text = e.clipboardData.getData("text");
+    if (draft.update || !text.includes("=")) return;
+    e.preventDefault();
+    if (busy !== null) return;
+    setError("");
+    setNotice("");
+
+    const { entries: pasted, bad } = parseEnv(text);
+    if (bad.length) return setError(`Nothing added. Not KEY=value: line ${bad.join(", ")}.`);
+    const reserved = pasted.filter((x) => /^GITHUB_/i.test(x.name) || x.name.length > 100);
+    if (reserved.length) return setError(`Nothing added. Name not allowed: ${reserved.map((x) => x.name).join(", ")}.`);
+    const filled = pasted.filter((x) => x.value);
+    const empty = pasted.filter((x) => !x.value).map((x) => x.name);
+    const skipped = empty.length ? ` Skipped, no value: ${empty.join(", ")}.` : "";
+    if (!filled.length) return setError(`Nothing added.${skipped}`);
+
+    const existing = new Set(entries.map((x) => x.name.toUpperCase()));
+    const replaced = filled.filter((x) => existing.has(x.name.toUpperCase())).map((x) => x.name);
+    if (replaced.length && !confirm(`Replace ${replaced.join(", ")}?`)) return;
+
+    run("save", async () => {
+      let done = 0;
+      try {
+        for (const x of filled) {
+          await request("PUT", path(x.name), { value: x.value });
+          done++;
+        }
+      } catch (err) {
+        throw new Error(`Saved ${done} of ${filled.length}. ${filled[done]!.name}: ${(err as Error).message}`);
+      }
+      setDraft(EMPTY);
+      setNotice(`Saved ${done} ${done === 1 ? one : kind}.${skipped}`);
+    });
   }
 
   function save(e: React.FormEvent) {
@@ -61,6 +102,7 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
           setKind(v as Kind);
           setDraft(EMPTY);
           setError("");
+          setNotice("");
         }}
       >
         <ToggleGroupItem value="secrets">Secrets ({secrets.length})</ToggleGroupItem>
@@ -72,6 +114,7 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
           : "For settings that are not sensitive. Anyone who owns the repository can read them."}
       </p>
       {error && <p className="err" role="alert">{error}</p>}
+      {notice && <p className="note" role="status">{notice}</p>}
 
       <form className="flat form" onSubmit={save}>
         <label>
@@ -79,6 +122,7 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
           <Input
             value={draft.name}
             onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+            onPaste={paste}
             readOnly={draft.update}
             required
             maxLength={100}
@@ -86,7 +130,7 @@ export function SecretsManager({ owner, repo, secrets, variables }: { owner: str
             autoComplete="off"
             placeholder={kind === "secrets" ? "API_TOKEN" : "DEPLOY_REGION"}
           />
-          <small>Letters, digits or &apos;_&apos;, not starting with a digit or GITHUB_.</small>
+          <small>Letters, digits or &apos;_&apos;, not starting with a digit or GITHUB_. Paste <code>KEY=value</code> lines here to add them all at once.</small>
         </label>
         <label>
           Value
