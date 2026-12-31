@@ -15,6 +15,8 @@ import type {
   RefsReply,
   MeReply,
   Member,
+  Org,
+  OrgMember,
   Repo,
   TreeEntry,
   TreeReply,
@@ -169,6 +171,16 @@ export const api = {
   members: (owner: string, repo: string) =>
     apiGet<{ members: Member[] }>(`/repos/${repoPath(owner, repo)}/members`).then((r) => r.members),
   tokens: () => apiGet<{ tokens: AccessToken[] }>("/tokens").then((r) => r.tokens),
+  orgs: () => apiGet<{ orgs: Org[] }>("/orgs").then((r) => r.orgs),
+  /** null when `name` is not an organization the caller belongs to (it may be a user). */
+  async org(name: string): Promise<Org | null> {
+    const res = await callApi(`/orgs/${seg(name)}`, {}, await sessionId());
+    if (res.status === 401) redirect("/login");
+    if (res.status === 404) return null;
+    if (!res.ok) throw await errorOf(res);
+    return res.json() as Promise<Org>;
+  },
+  orgMembers: (name: string) => apiGet<{ members: OrgMember[] }>(`/orgs/${seg(name)}/members`).then((r) => r.members),
 
   async changesets(owner: string, repo: string, q: { branch: string; limit: number }): Promise<ChangesetList> {
     const params = new URLSearchParams({ branch: q.branch, limit: String(q.limit) });

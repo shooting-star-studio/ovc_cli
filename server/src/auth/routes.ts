@@ -21,6 +21,8 @@ export const errorResponse = (e: unknown) =>
  *   GET|POST /tokens    DELETE /tokens/:id
  *   GET|POST /repos     GET|DELETE /repos/:owner/:repo
  *   GET|POST /repos/:owner/:repo/members   DELETE /repos/:owner/:repo/members/:username
+ *   GET|POST /orgs      GET|PATCH|DELETE /orgs/:org
+ *   GET|POST /orgs/:org/members   DELETE /orgs/:org/members/:username
  *
  * `purge` removes a deleted repository's stored objects and refs, keyed by its id.
  */
@@ -39,7 +41,7 @@ export async function authRoutes(
     return null; // malformed escapes: not one of these routes
   }
   // fixed words stay, names become ":" (by position, so a repo called "members" is still a name)
-  const literal = (i: number) => i === 0 || (parts[0] === "auth" && i === 1) || (parts[0] === "repos" && i === 3);
+  const literal = (i: number) => i === 0 || (parts[0] === "auth" && i === 1) || (parts[0] === "repos" && i === 3) || (parts[0] === "orgs" && i === 2);
   const route = `${req.method} /${parts.map((p, i) => (literal(i) ? p : ":")).join("/")}`;
   try {
     switch (route) {
@@ -89,6 +91,25 @@ export async function authRoutes(
         return json(await auth.setMember(await principal(), parts[1]!, parts[2]!, await body(req)));
       case "DELETE /repos/:/:/members/:":
         await auth.removeMember(await principal(), parts[1]!, parts[2]!, parts[4]!);
+        return json({ ok: true });
+
+      case "GET /orgs":
+        return json({ orgs: await auth.listOrgs(await principal()) });
+      case "POST /orgs":
+        return json(await auth.createOrg(requireAuth(await principal()), await body(req)), 201);
+      case "GET /orgs/:":
+        return json(await auth.getOrg(await principal(), parts[1]!));
+      case "PATCH /orgs/:":
+        return json(await auth.updateOrg(await principal(), parts[1]!, await body(req)));
+      case "DELETE /orgs/:":
+        await auth.deleteOrg(await principal(), parts[1]!);
+        return json({ ok: true });
+      case "GET /orgs/:/members":
+        return json({ members: await auth.listOrgMembers(await principal(), parts[1]!) });
+      case "POST /orgs/:/members":
+        return json(await auth.setOrgMember(await principal(), parts[1]!, await body(req)));
+      case "DELETE /orgs/:/members/:":
+        await auth.removeOrgMember(await principal(), parts[1]!, parts[3]!);
         return json({ ok: true });
     }
   } catch (e) {

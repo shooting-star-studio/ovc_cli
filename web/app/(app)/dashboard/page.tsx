@@ -14,7 +14,7 @@ import { parsePins, PIN_COOKIE, pinnedFirst } from "@/lib/pins";
 const RECENT = 200;
 
 export default async function DashboardPage() {
-  const [me, repos, jar] = await Promise.all([api.me(), api.repos(), cookies()]);
+  const [me, repos, jar, orgs] = await Promise.all([api.me(), api.repos(), cookies(), api.orgs()]);
   const pins = parsePins(jar.get(PIN_COOKIE)?.value);
   const data: RepoData[] = await Promise.all(
     pinnedFirst(repos, pins).map(async (repo) => {
@@ -49,7 +49,7 @@ export default async function DashboardPage() {
           </p>
         </div>
         <div className="acts">
-          <NewRepo owner={me.username} className="pill fill">
+          <NewRepo owner={me.username} owners={orgs.map((o) => o.name)} className="pill fill">
             <Icon name="plus" />
             New repository
           </NewRepo>

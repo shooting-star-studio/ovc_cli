@@ -8,13 +8,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { GoRepo } from "react-icons/go";
-import type { Repo, User } from "@/lib/types";
+import type { Org, Repo, User } from "@/lib/types";
 import { Av, colorOf, Icon } from "./bits";
 
 const repoHref = (r: Repo) => `/${r.owner}/${r.name}`;
 
 /** The navbar and repository search around every signed-in page. */
-export function Shell({ me, repos, children }: { me: User; repos: Repo[]; children: React.ReactNode }) {
+export function Shell({ me, repos, orgs, children }: { me: User; repos: Repo[]; orgs: Org[]; children: React.ReactNode }) {
   const path = usePathname();
   const [search, setSearch] = useState(false);
   const [query, setQuery] = useState("");
@@ -32,7 +32,13 @@ export function Shell({ me, repos, children }: { me: User; repos: Repo[]; childr
     return () => removeEventListener("keydown", key);
   }, []);
 
-  const crumbs = path === "/dashboard" ? ["Dashboard"] : path === "/repositories" ? ["Repositories"] : path.split("/").filter(Boolean).slice(0, 3).map((s) => decodeURIComponent(s));
+  const segs = path.split("/").filter(Boolean).map((s) => decodeURIComponent(s));
+  const crumbs =
+    path === "/dashboard" ? ["Dashboard"]
+    : path === "/repositories" ? ["Repositories"]
+    : path === "/organizations/new" ? ["New organization"]
+    : segs[0] === "orgs" ? segs.slice(1, 3)
+    : segs.slice(0, 3);
   const matches = repos.filter((r) => r.fullName.toLowerCase().includes(query.trim().toLowerCase()));
 
   return (
@@ -74,6 +80,21 @@ export function Shell({ me, repos, children }: { me: User; repos: Repo[]; childr
               <Link href="/settings/tokens">
                 <Icon name="gear" />
                 Settings
+              </Link>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator className="ddsep" />
+            {orgs.map((o) => (
+              <DropdownMenuItem key={o.id} asChild>
+                <Link href={`/orgs/${o.name}`}>
+                  <Icon name="org" />
+                  {o.displayName}
+                </Link>
+              </DropdownMenuItem>
+            ))}
+            <DropdownMenuItem asChild>
+              <Link href="/organizations/new">
+                <Icon name="plus" />
+                New organization
               </Link>
             </DropdownMenuItem>
             <DropdownMenuSeparator className="ddsep" />

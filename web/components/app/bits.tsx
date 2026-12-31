@@ -3,7 +3,6 @@ import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Card, CardContent } from "@/components/ui/card";
 import type { CSSProperties, ReactNode } from "react";
-import type { Role } from "@/lib/types";
 
 const PATHS = {
   home: <path d="M3 9.5 10 3.5l7 6V17h-4.5v-4.5h-5V17H3z" />,
@@ -25,6 +24,7 @@ const PATHS = {
   chev: <path d="m6 8 4 4 4-4" />,
   user: <path d="M13.5 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0zM3.5 17c.8-3.2 3.3-5 6.5-5s5.7 1.8 6.5 5" />,
   sun: <path d="M13 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM10 2v2M10 16v2M2 10h2M16 10h2M4.5 4.5 6 6M14 14l1.5 1.5M4.5 15.5 6 14M14 6l1.5-1.5" />,
+  org: <path d="M3.5 17V4.5h8V17M11.5 8h5v9M2 17h16M6 7.5h2.5M6 10.5h2.5M6 13.5h2.5M14 11h.5M14 14h.5" />,
   term: <path d="M2.5 3.5h15v13h-15zM6 8l2.5 2L6 12M10.5 12.5H14" />,
 };
 
@@ -55,7 +55,7 @@ export function Av({ name, size = 32 }: { name: string; size?: number }) {
   );
 }
 
-export function RoleTag({ role }: { role: Role }) {
+export function RoleTag({ role }: { role: string }) {
   return <Badge className={role === "owner" ? "solid" : undefined}>{role[0]!.toUpperCase() + role.slice(1)}</Badge>;
 }
 
