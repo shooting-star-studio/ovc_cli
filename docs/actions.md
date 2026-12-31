@@ -17,6 +17,7 @@ Workflow viết cho GitHub, đặt trong `.ovc/workflows/`, chạy bằng **runn
 - `run:`, action JavaScript và composite (`uses: actions/setup-node@v4`), action trong repo (`./...`).
 - `actions/checkout`: được thay bằng bước tải file của commit. Chỉ hỗ trợ input `path`.
 - Hủy run, chạy lại.
+- Trang của một run vẽ các job thành sơ đồ theo `needs`. Run thất bại có báo cáo Markdown ở dưới (chép hoặc tải file `.md`).
 - `secrets.*` và `vars.*`: đặt ở **Settings → Secrets and variables**. Giá trị secret được che trong log.
 
 ## Chưa dùng được
