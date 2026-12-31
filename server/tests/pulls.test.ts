@@ -94,6 +94,9 @@ describe.skipIf(!MONGO)("pull requests", () => {
     expect(made.json).toMatchObject({ number: 1, state: "open", author: "bob" });
     expect((await api("POST", `${at}/pulls`, "bob", { title: "again", base: "main", head: "feature" })).status).toBe(409);
     expect((await api("POST", `${at}/pulls/1/comments`, "bob", { body: "ready" })).status).toBe(201);
+    expect((await api("PATCH", `${at}/pulls/1`, "bob", { body: "## why\n- b" })).status).toBe(200); // the author, a reader
+    expect((await api("PATCH", `${at}/pulls/1`, "bob", { title: " " })).status).toBe(400);
+    expect((await api("GET", `${at}/pulls/1`)).json.pull).toMatchObject({ title: "Add b", body: "## why\n- b", state: "open" });
 
     const seen = (await api("GET", `${at}/pulls/1`)).json;
     expect(seen.mergeable).toBe("clean");

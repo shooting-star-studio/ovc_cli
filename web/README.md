@@ -122,7 +122,7 @@ The form offers 7 / 30 / 90 days or no expiry.
 | `GET /repos/:owner/:repo/pulls?state=open\|closed` | `{pulls, counts: {open, closed}}`; closed includes merged |
 | `POST /repos/:owner/:repo/pulls {title, body?, base, head}` | `201` the pull request; 400 nothing to merge, 409 one is already open |
 | `GET /repos/:owner/:repo/pulls/:number` | `{pull, comments, commits, files, summary, mergeable, conflicts, headSha, canMerge, canClose}` |
-| `PATCH /repos/:owner/:repo/pulls/:number {state}` | close or reopen (writer or author) |
+| `PATCH /repos/:owner/:repo/pulls/:number {title?, body?, state?}` | edit, close or reopen (writer or author) |
 | `POST /repos/:owner/:repo/pulls/:number/comments {body}` | `201 {id}` |
 | `POST /repos/:owner/:repo/pulls/:number/merge {head}` | `200 {commit}` (writer); `head` is the reviewed `headSha`; 409 conflicts or new commits |
 | (pull requests) | read access may view, open and comment; changes need a web session |

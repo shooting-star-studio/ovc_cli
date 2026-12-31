@@ -4,6 +4,7 @@ import { Av } from "@/components/app/bits";
 import { ChangesetList } from "@/components/app/ChangesetList";
 import { Comparison } from "@/components/app/Comparison";
 import { Markdown } from "@/components/app/Markdown";
+import { PullDescription } from "@/components/PullDescription";
 import { PullActions } from "@/components/PullForms";
 import { Card, CardContent } from "@/components/ui/card";
 import { When } from "@/components/ui";
@@ -60,17 +61,36 @@ export default async function PullPage({ params, searchParams }: Props) {
         <Comparison files={d.files} summary={d.summary} />
       ) : (
         <div className="stack-y" style={{ maxWidth: 880 }}>
-          {[{ id: "body", author: p.author, body: p.body, createdAt: p.createdAt }, ...d.comments].map((c) => (
+          <PullDescription
+            owner={owner}
+            repo={repo}
+            number={p.number}
+            title={p.title}
+            body={p.body}
+            canEdit={d.canClose}
+            header={
+              <>
+                <Av name={p.author} size={28} />
+                <b>{p.author}</b>
+                <span className="dim">
+                  <When iso={p.createdAt} />
+                </span>
+              </>
+            }
+          />
+          {d.comments.map((c) => (
             <Card key={c.id}>
               <CardContent className="prcomment">
                 <div className="who">
                   <Av name={c.author} size={28} />
-                  <b>{c.author}</b>
-                  <span className="dim">
-                    <When iso={c.createdAt} />
-                  </span>
+                <b>{c.author}</b>
+                <span className="dim">
+                  <When iso={c.createdAt} />
+                </span>
                 </div>
-                <div className="readme">{c.body ? <Markdown source={c.body} /> : <p className="dim">No description.</p>}</div>
+                <div className="readme">
+                  <Markdown source={c.body} />
+                </div>
               </CardContent>
             </Card>
           ))}

@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { repoApiPath, request } from "@/lib/client";
 import type { PullConflict, PullState } from "@/lib/types";
+import { MarkdownField } from "./MarkdownField";
 
 /** "base ← compare": choosing either one reloads the comparison. */
 export function BranchCompare({ root, branches, base, head }: { root: string; branches: string[]; base: string; head: string | null }) {
@@ -61,10 +62,7 @@ export function NewPullForm({ root, owner, repo, base, head, title: suggested }:
         Title
         <Input value={title} onChange={(e) => setTitle(e.target.value)} required maxLength={200} />
       </label>
-      <label>
-        Description
-        <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={5} placeholder="What changes, and why. Markdown works." />
-      </label>
+      <MarkdownField label="Description" value={body} onChange={setBody} rows={5} />
       {error && <p className="err" role="alert">{error}</p>}
       <div className="row">
         <Button type="submit" variant="fill" disabled={busy}>

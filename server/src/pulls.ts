@@ -159,7 +159,8 @@ async function describe(auth: Auth, docs: PullDoc[]) {
 
 /**
  * Pull request routes; null for other paths. Anyone who can read the repository may look, open one
- * and comment; merging needs write; closing and reopening need write or being the author. Changes
+ * and comment; merging needs write; editing, closing and reopening need write or being the
+ * author. Changes
  * need a web session.
  *
  *   GET /repos/:owner/:repo/compare?base=&head=
@@ -297,6 +298,12 @@ export async function pullRoutes(
         const b = await input();
         const pull = await find();
         if (!canWrite && !pull.author.equals(p!.user._id)) throw new HttpError(403, "only the author or a writer can do that");
+        const edit: Partial<PullDoc> = {};
+        if (b.title !== undefined) edit.title = text(b.title, "title", MAX_TITLE, true);
+        if (b.body !== undefined) edit.body = text(b.body, "body", MAX_BODY, false);
+        const edited = Object.keys(edit).length > 0;
+        if (edited) await auth.c.pulls.updateOne({ _id: pull._id }, { $set: edit });
+        if (edited && b.state === undefined) return json({ ok: true });
         if (pull.state === "merged") throw new HttpError(400, "the pull request is already merged");
         if (b.state !== "open" && b.state !== "closed") throw new HttpError(400, 'state must be "open" or "closed"');
         if (b.state === pull.state) return json({ ok: true });
