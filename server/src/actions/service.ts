@@ -33,6 +33,11 @@ export type JobDoc = {
 };
 export type LogDoc = { _id: ObjectId; job: ObjectId; step: string; text: string };
 
+export type Check = {
+  workflow: string; run: number | null; name: string; status: JobDoc["status"] | "not_run";
+  conclusion: Status | null; startedAt: Date | null; finishedAt: Date | null;
+};
+
 export type RunContext = { repo: string; repoName: string; store: RepoStore; actor: string };
 
 const newJob = (run: RunDoc, key: string, name: string, matrix: JobDoc["matrix"]): JobDoc => ({
@@ -131,6 +136,39 @@ export class Actions {
         new TextDecoder().decode((await store.getRaw(f.hash)) ?? new Uint8Array()),
       ]),
     );
+  }
+
+  /**
+   * The CI jobs of one commit, for a pull request: the latest run of each workflow, and the jobs of
+   * workflows that have not run for it.
+   */
+  async checks(repo: string, store: RepoStore, commit: string) {
+    const jobs: Check[] = [];
+    const ran = new Set<string>();
+    for (const run of await this.runs.find({ repo, commit }).sort({ number: -1 }).toArray()) {
+      if (ran.has(run.workflow)) continue;
+      ran.add(run.workflow);
+      const of = { workflow: run.name, run: run.number };
+      if (run.error) {
+        jobs.push({ ...of, name: run.error, status: "completed", conclusion: "failure", startedAt: null, finishedAt: null });
+        continue;
+      }
+      const order = Object.keys(parseWorkflow(run.source).jobs);
+      const found = await this.jobs.find({ run: run._id }).sort({ _id: 1 }).toArray();
+      for (const j of found.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key))) {
+        jobs.push({ ...of, name: j.name, status: j.status, conclusion: j.conclusion, startedAt: j.startedAt, finishedAt: j.finishedAt });
+      }
+    }
+    for (const [path, source] of await this.workflowsAt(store, commit)) {
+      if (ran.has(path)) continue;
+      try {
+        const wf = parseWorkflow(source);
+        for (const [key, def] of Object.entries(wf.jobs)) {
+          jobs.push({ workflow: wf.name ?? path.split("/").pop()!, run: null, name: def.name ?? key, status: "not_run", conclusion: null, startedAt: null, finishedAt: null });
+        }
+      } catch {} // a broken file gets a failed run when it is pushed
+    }
+    return { enabled: await this.enabled(repo), jobs };
   }
 
   async onPush(ctx: RunContext, push: { branch: string; from: string | null; to: string }) {

@@ -5,6 +5,7 @@ import { MongoServerError, ObjectId } from "mongodb";
 import { deflateRawSync } from "node:zlib";
 import { EMPTY_HASH, sha256 } from "@ovc/shared/core/hash.ts";
 import { ancestors, mergeBase, mergeTrees } from "@ovc/shared/core/merge.ts";
+import type { Actions } from "./actions/service.ts";
 import type { AiReviewer } from "./ai/job.ts";
 import { computeFileChanges } from "@ovc/shared/storage/changes.ts";
 import type { ChangesetV2, Commit } from "@ovc/shared/storage/objects.ts";
@@ -181,6 +182,7 @@ export async function pullRoutes(
   url: URL,
   principal: () => Promise<Principal | null>,
   ai: AiReviewer,
+  actions?: Actions,
 ): Promise<Response | null> {
   const m = /^\/repos\/([^/]+)\/([^/]+)\/(compare|pulls|ovc-ai)(?:\/(\d{1,9})(?:\/(comments|merge|review))?)?$/.exec(url.pathname);
   if (!m) return null;
@@ -321,7 +323,12 @@ export async function pullRoutes(
             mergeable = conflicts.length ? "conflicts" : "clean";
           }
         }
+        // the pull request still opens if CI's records can't be read
+        const checks = actions && headSha
+          ? await actions.checks(repo._id.toHexString(), store, headSha).catch((e) => (console.error("reading checks failed:", e), null))
+          : null;
         return json({
+          checks,
           pull: (await describe(auth, [pull]))[0],
           comments: comments.map((x) => ({
             id: x._id.toHexString(),

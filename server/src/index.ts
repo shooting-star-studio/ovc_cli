@@ -449,7 +449,7 @@ export function createServer(
       });
       const res = await authRoutes(auth, req, url, who, server, purge);
       if (res) return res;
-      const pulls = await pullRoutes(auth, provider, req, url, who, reviewer!);
+      const pulls = await pullRoutes(auth, provider, req, url, who, reviewer!, actions);
       if (pulls) return pulls;
     }
 
