@@ -102,6 +102,7 @@ export async function jobMessage(actions: Actions, job: JobDoc, run: RunDoc) {
   const siblings = all.filter((j) => j.key === job.key);
   const defaults = [wf.defaults?.run, def.defaults?.run].filter(Boolean);
   const used = new Set<string>();
+  const secrets = await actions.secrets(run.repo);
   return {
     messageType: "RunnerJobRequest",
     // the runner puts the plan id in the action-resolve URL, the one call that drops the base path
@@ -117,13 +118,16 @@ export async function jobMessage(actions: Actions, job: JobDoc, run: RunDoc) {
         authorization: { scheme: "OAuth", parameters: { AccessToken: fakeJwt(job) } },
       }],
     },
+    // the runner makes `secrets.*` out of the secret variables, and masks their values in logs
     variables: {
+      ...Object.fromEntries(Object.entries(secrets).map(([name, value]) => [name, { value, isSecret: true }])),
       "system.github.results_endpoint": { value: `${base}/` },
       "system.github.launch_endpoint": { value: `${base}/` },
     },
     contextData: {
       github: contextData(githubContext(run, actions.url, job.key)),
       inputs: contextData(run.inputs),
+      vars: contextData(await actions.variables(run.repo)),
       needs: contextData(needs),
       matrix: contextData(job.matrix),
       strategy: contextData({

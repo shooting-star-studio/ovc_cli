@@ -4,6 +4,8 @@ import { ObjectId, type Db } from "mongodb";
 import { diffTrees } from "@ovc/shared/core/diff.ts";
 import { readCommit, treeLoader } from "../store/history.ts";
 import type { RepoStore, StoreProvider } from "../store/types.ts";
+import { collections } from "../auth/model.ts";
+import { open } from "../auth/seal.ts";
 import {
   condition, evaluate, expandMatrix, interpolate, matchesPush, needsOf, parseWorkflow, type Status, type Workflow,
 } from "./workflow.ts";
@@ -66,10 +68,12 @@ export class Actions {
     readonly url: string,
     /** shared with the dispatcher, which is the only one allowed to claim jobs */
     readonly dispatchSecret: string,
+    /** opens repository secrets for the jobs that use them */
+    private readonly secretsKey?: string,
   ) {}
 
-  static async create(db: Db, provider: StoreProvider, url: string, dispatchSecret: string) {
-    const a = new Actions(db, provider, url.replace(/\/+$/, ""), dispatchSecret);
+  static async create(db: Db, provider: StoreProvider, url: string, dispatchSecret: string, secretsKey?: string) {
+    const a = new Actions(db, provider, url.replace(/\/+$/, ""), dispatchSecret, secretsKey);
     await Promise.all([
       a.runs.createIndex({ repo: 1, number: -1 }, { unique: true }),
       a.jobs.createIndex({ run: 1 }),
@@ -84,6 +88,23 @@ export class Actions {
   get jobs() { return this.db.collection<JobDoc>("action_jobs"); }
   get logs() { return this.db.collection<LogDoc>("action_logs"); }
   private get settings() { return this.db.collection<{ _id: string; enabled: boolean; counter: number }>("action_repos"); }
+
+  /** The repository's `vars` context. */
+  async variables(repo: string): Promise<Record<string, string>> {
+    if (!ObjectId.isValid(repo)) return {};
+    const docs = await collections(this.db).variables.find({ "_id.repo": new ObjectId(repo) }).toArray();
+    return Object.fromEntries(docs.map((d) => [d.label ?? d._id.name, d.value]));
+  }
+
+  /** The repository's secrets in clear, for a job about to run. */
+  async secrets(repo: string): Promise<Record<string, string>> {
+    if (!ObjectId.isValid(repo)) return {};
+    const docs = await collections(this.db).secrets.find({ "_id.repo": new ObjectId(repo) }).toArray();
+    if (docs.length && !this.secretsKey) throw new Error("this server has no OVC_SECRETS_KEY to open the repository's secrets");
+    return Object.fromEntries(
+      docs.map((d) => [d.label ?? d._id.name, open(d.sealed, this.secretsKey!, `${repo}/${d._id.name}`)]),
+    );
+  }
 
   async enabled(repo: string) {
     return !!(await this.settings.findOne({ _id: repo }))?.enabled;
@@ -173,6 +194,7 @@ export class Actions {
     const run = await this.runs.findOne({ _id: runId });
     if (!run || run.error) return;
     const wf = parseWorkflow(run.source);
+    const vars = await this.variables(run.repo);
     for (let changed = true; changed; ) {
       changed = false;
       const jobs = await this.jobs.find({ run: runId }).toArray();
@@ -198,6 +220,7 @@ export class Actions {
         const context = {
           github: githubContext(run, this.url, job.key),
           inputs: run.inputs,
+          vars,
           needs: Object.fromEntries(
             needs.map((n) => [n, { result: result(n), outputs: Object.assign({}, ...of(n).map((j) => j.outputs)) }]),
           ),

@@ -573,6 +573,7 @@ if (import.meta.main) {
         provider,
         process.env.OVC_ACTIONS_URL || `http://host.docker.internal:${PORT}`,
         secret,
+        process.env.OVC_SECRETS_KEY || undefined,
       )
     : undefined;
   const server = createServer(repoDir, PORT, true, provider, auth, actions);

@@ -16,11 +16,12 @@ Workflow viết cho GitHub, đặt trong `.github/workflows/`, chạy bằng **r
 - `run:`, action JavaScript và composite (`uses: actions/setup-node@v4`), action trong repo (`./...`).
 - `actions/checkout`: được thay bằng bước tải file của commit. Chỉ hỗ trợ input `path`.
 - Hủy run, chạy lại.
+- `secrets.*` và `vars.*`: đặt ở **Settings → Secrets and variables**. Giá trị secret được che trong log.
 
 ## Chưa dùng được
 
 - Trong job **không có git**: repo ovc không phải git.
-- `secrets`, `vars`, `GITHUB_TOKEN`.
+- `GITHUB_TOKEN`.
 - `schedule`, `concurrency`, reusable workflow, environments.
 - `actions/cache`, `upload-artifact`, `download-artifact`.
 - `container:`, `services:`, Docker action, `docker build`.
@@ -37,6 +38,7 @@ Workflow dùng `concurrency`, `services`, `container`, `environment` hoặc reus
 ## Bảo mật
 
 - Code trong job chạy trong container riêng, giới hạn 2 CPU và 4 GB, nhưng **có mạng**: ở máy local nó gọi được MongoDB và MinIO của `dev.sh`. Chỉ chạy workflow bạn tin.
+- Ai push được vào repo thì viết được workflow đọc secrets của repo đó, giống GitHub. Việc che trong log chỉ là so chuỗi.
 - Mỗi runner chỉ được thao tác trên job của nó, qua URL chứa khóa ngẫu nhiên.
 
 ## Cấu hình
@@ -44,5 +46,6 @@ Workflow dùng `concurrency`, `services`, `container`, `environment` hoặc reus
 | Biến | Ở đâu | Ý nghĩa |
 |---|---|---|
 | `OVC_ACTIONS_DISPATCH_SECRET` | API và dispatcher | Đặt thì Actions bật |
+| `OVC_SECRETS_KEY` | API | Khóa mã hóa secrets (`dev.sh` đặt sẵn) |
 | `OVC_ACTIONS_URL` | API | Địa chỉ API nhìn từ container job (mặc định `http://host.docker.internal:$PORT`) |
 | `OVC_URL`, `OVC_RUNNER_IMAGE`, `OVC_RUNNER_CAPACITY` | dispatcher | Địa chỉ API, image runner, số job song song (mặc định 2) |

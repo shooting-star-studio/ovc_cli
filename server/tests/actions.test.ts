@@ -117,8 +117,8 @@ describe.skipIf(!MONGO)("actions server", () => {
 
   beforeAll(async () => {
     provider = await cloudProvider({ mongoUrl: MONGO!, mongoDb: `ovc_actions_${run}`, s3, prefix: `actions-${run}/` });
-    const auth = await Auth.create(provider.db, { signup: "open", proxySecret: "proxy" });
-    actions = await Actions.create(provider.db, provider, "http://runner-host", "dispatch");
+    const auth = await Auth.create(provider.db, { signup: "open", proxySecret: "proxy", secretsKey: "seal-key" });
+    actions = await Actions.create(provider.db, provider, "http://runner-host", "dispatch", "seal-key");
     server = createServer(process.cwd(), 0, false, provider, auth, actions);
     base = `http://localhost:${server.port}`;
     const make = async (username: string) => {
@@ -204,11 +204,26 @@ describe.skipIf(!MONGO)("actions server", () => {
     expect(detail.jobs.map((j: any) => j.conclusion).sort()).toEqual(["cancelled", "failure", "skipped", "success"]);
   });
 
+  test("a job gets the repository's secrets and variables", async () => {
+    const put = (path: string, value: string) =>
+      fetch(`${base}/repos/ci${run}/app/${path}`, { method: "PUT", headers: owner, body: JSON.stringify({ value }) });
+    expect((await put("secrets/Api_Key", "s3cret")).status).toBe(200);
+    expect((await put("variables/REGION", "vn")).status).toBe(200);
+    await api(`/ci${run}/app/api/actions/dispatch`, { token: token_, body: { workflow: ".github/workflows/ci.yml" } });
+    const { job } = await work("succeeded");
+    expect(job.variables.Api_Key).toEqual({ value: "s3cret", isSecret: true });
+    expect(job.contextData.vars).toEqual({ t: 2, d: [{ k: "REGION", v: "vn" }] });
+    // end this run so later tests start with an empty queue
+    const last = (await api(`/ci${run}/app/api/actions`, { token: token_ })).json.runs[0].number;
+    await api(`/ci${run}/app/api/actions/cancel`, { token: token_, body: { number: last } });
+    await actions.jobs.updateMany({ status: "in_progress" }, { $set: { status: "completed" } });
+  });
+
   test("cancel ends a run", async () => {
     const repo = `/ci${run}/app`;
-    await api(`${repo}/api/actions/rerun`, { token: token_, body: { number: 2 } });
-    expect((await api(`${repo}/api/actions/cancel`, { token: token_, body: { number: 3 } })).status).toBe(200);
-    const detail = (await api(`${repo}/api/actions/run?number=3`, { token: token_ })).json;
+    const { number } = (await api(`${repo}/api/actions/rerun`, { token: token_, body: { number: 2 } })).json;
+    expect((await api(`${repo}/api/actions/cancel`, { token: token_, body: { number } })).status).toBe(200);
+    const detail = (await api(`${repo}/api/actions/run?number=${number}`, { token: token_ })).json;
     expect(detail.run).toMatchObject({ status: "completed", conclusion: "cancelled" });
     expect((await claim()).status).toBe(204);
   });

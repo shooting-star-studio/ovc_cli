@@ -91,6 +91,14 @@ export function ActionsView({ base, role }: { base: string; role: string }) {
           </CardContent>
         </Card>
       )}
+      {data.enabled && role === "owner" && open === null && (
+        <div className="sh">
+          <span className="dim sm">Workflows run on every push. Secrets and variables are under Settings.</span>
+          <Button size="sm" onClick={() => confirm("Turn Actions off for this repository?") && act("enable", { enabled: false })}>
+            Turn off
+          </Button>
+        </div>
+      )}
       {open !== null ? (
         <RunDetail key={open} base={base} number={open} canWrite={canWrite} act={act} open={setOpen} />
       ) : (
