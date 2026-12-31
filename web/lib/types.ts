@@ -105,8 +105,28 @@ export interface Pull {
 export interface PullComment {
   id: string;
   author: string;
+  /** written by ovc-ai */
+  bot?: boolean;
   body: string;
   createdAt: string;
+}
+
+/** GET|PUT /repos/:owner/:repo/ovc-ai */
+export interface AiSettingsReply {
+  enabled: boolean;
+  /** the server has a model */
+  configured: boolean;
+  provider: string | null;
+  model: string | null;
+  canManage: boolean;
+}
+
+/** `ai` on GET /repos/:owner/:repo/pulls/:number */
+export interface PullAi {
+  enabled: boolean;
+  configured: boolean;
+  canRun: boolean;
+  review: { status: "running" | "done" | "error"; headSha: string; error: string | null } | null;
 }
 
 export interface PullConflict {

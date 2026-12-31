@@ -17,6 +17,10 @@ export function RepoSettingsNav({ base }: { base: string }) {
         <Icon name="key" />
         Secrets and variables
       </Link>
+      <Link href={`${base}/ovc-ai`} aria-current={current(`${base}/ovc-ai`)}>
+        <Icon name="search" />
+        ovc-ai
+      </Link>
     </nav>
   );
 }

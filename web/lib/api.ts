@@ -23,6 +23,8 @@ import type {
   PullComment,
   PullConflict,
   PullList,
+  AiSettingsReply,
+  PullAi,
   Secret,
   TreeEntry,
   TreeReply,
@@ -222,11 +224,14 @@ export const api = {
     const r = await apiGet<WireComparison & { ahead: number }>(`/repos/${repoPath(owner, repo)}/compare?${params}`);
     return { ahead: r.ahead, ...toComparison(r) };
   },
+  aiSettings: (owner: string, repo: string) => apiGet<AiSettingsReply>(`/repos/${repoPath(owner, repo)}/ovc-ai`),
   async pull(owner: string, repo: string, number: string) {
     if (!/^\d{1,9}$/.test(number)) notFound();
     const r = await apiGet<
       WireComparison & {
         pull: Pull;
+        /** absent on an API from before ovc-ai */
+        ai?: PullAi;
         comments: PullComment[];
         headSha: string | null;
         mergeable: "clean" | "conflicts" | "empty" | "missing-branch" | null;
@@ -234,8 +239,8 @@ export const api = {
         canClose: boolean;
       }
     >(`/repos/${repoPath(owner, repo)}/pulls/${number}`);
-    const { pull, comments, headSha, mergeable, canMerge, canClose } = r;
-    return { pull, comments, headSha, mergeable, canMerge, canClose, ...toComparison(r) };
+    const { pull, comments, headSha, mergeable, canMerge, canClose, ai } = r;
+    return { pull, comments, headSha, mergeable, canMerge, canClose, ai, ...toComparison(r) };
   },
   tokens: () => apiGet<{ tokens: AccessToken[] }>("/tokens").then((r) => r.tokens),
   orgs: () => apiGet<{ orgs: Org[] }>("/orgs").then((r) => r.orgs),

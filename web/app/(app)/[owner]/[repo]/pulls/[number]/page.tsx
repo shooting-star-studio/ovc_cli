@@ -4,6 +4,7 @@ import { Av } from "@/components/app/bits";
 import { ChangesetList } from "@/components/app/ChangesetList";
 import { Comparison } from "@/components/app/Comparison";
 import { Markdown } from "@/components/app/Markdown";
+import { AiReviewBox } from "@/components/AiReview";
 import { PullDescription } from "@/components/PullDescription";
 import { PullActions } from "@/components/PullForms";
 import { Card, CardContent } from "@/components/ui/card";
@@ -84,6 +85,7 @@ export default async function PullPage({ params, searchParams }: Props) {
                 <div className="who">
                   <Av name={c.author} size={28} />
                 <b>{c.author}</b>
+                {c.bot && <span className="prstate">bot</span>}
                 <span className="dim">
                   <When iso={c.createdAt} />
                 </span>
@@ -103,6 +105,7 @@ export default async function PullPage({ params, searchParams }: Props) {
               <When iso={p.mergedAt!} />.
             </p>
           )}
+          {d.ai && p.state === "open" && <AiReviewBox owner={owner} repo={repo} number={p.number} headSha={d.headSha} ai={d.ai} />}
           <PullActions
             owner={owner}
             repo={repo}
