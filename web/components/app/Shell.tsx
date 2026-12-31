@@ -45,7 +45,7 @@ export function Shell({ me, repos, orgs, children }: { me: User; repos: Repo[]; 
   const crumbHref = (i: number) => {
     const parts = segs[0] === "orgs" ? segs.slice(0, i + 2) : segs.slice(0, i + 1);
     // under a repository only these sections have a page of their own
-    if (segs[0] === "settings" || (segs[0] !== "orgs" && i === 2 && !["history", "branches", "pulls", "settings"].includes(segs[2]!))) return null;
+    if (segs[0] !== "orgs" && i === 2 && !["history", "branches", "pulls", "settings"].includes(segs[2]!)) return null;
     const href = `/${parts.map(encodeURIComponent).join("/")}`;
     return parts.length < segs.length ? href : null;
   };
