@@ -113,6 +113,12 @@ export function Shell({ me, repos, orgs, children }: { me: User; repos: Repo[]; 
                 Settings
               </Link>
             </DropdownMenuItem>
+            <DropdownMenuItem asChild>
+              <Link href="/settings/appearance">
+                <Icon name="sun" />
+                Appearance
+              </Link>
+            </DropdownMenuItem>
             <DropdownMenuSeparator className="ddsep" />
             {orgs.map((o) => (
               <DropdownMenuItem key={o.id} asChild>
