@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { MongoClient } from "mongodb";
 import { Repository } from "@ovc/shared/storage/repository.ts";
 import { push } from "@ovc/shared/storage/sync.ts";
+import { Actions } from "../src/actions/service.ts";
 import { Auth } from "../src/auth/service.ts";
 import { createServer } from "../src/index.ts";
 import { cloudProvider } from "../src/store/cloud.ts";
@@ -27,6 +28,7 @@ describe.skipIf(!MONGO)("pull requests", () => {
   let server: ReturnType<typeof createServer>;
   let provider: Awaited<ReturnType<typeof cloudProvider>>;
   let base: string;
+  let actions: Actions;
   let dir: string;
   let repo: Repository;
   let token: string;
@@ -59,7 +61,8 @@ describe.skipIf(!MONGO)("pull requests", () => {
   beforeAll(async () => {
     provider = await cloudProvider({ mongoUrl: MONGO!, mongoDb: dbName, s3: s3cfg, prefix: `pulltest-${run}/` });
     const auth = await Auth.create(provider.db, { signup: "open" });
-    server = createServer(tmpdir(), 0, false, provider, auth);
+    actions = await Actions.create(provider.db, provider, "http://unused", "dispatch");
+    server = createServer(tmpdir(), 0, false, provider, auth, actions);
     base = `http://localhost:${server.port}`;
     for (const username of ["alice", "bob", "eve"]) {
       const res = await fetch(`${base}/auth/signup`, {
@@ -142,4 +145,26 @@ describe.skipIf(!MONGO)("pull requests", () => {
     expect((await api("GET", `${at}/pulls`, "eve")).status).toBe(404);
     expect((await api("POST", `${at}/pulls`, "alice", { title: "none", base: "main", head: "feature" })).status).toBe(400);
   });
+
+  test("merging waits for the CI of the head commit to be green", async () => {
+    await actions.setEnabled(String((await provider.db.collection("repos").findOne({ name: "demo" }))!._id), true);
+    const ci = "on: push\njobs:\n  test: { runs-on: ubuntu-latest, steps: [{ run: 'true' }] }\n";
+    // a workflow that only runs by hand is not related to the pull request
+    const manual = "on: workflow_dispatch\njobs:\n  ship: { runs-on: ubuntu-latest, steps: [{ run: 'true' }] }\n";
+    await commit("gated", { ".ovc/workflows/ci.yml": ci, ".ovc/workflows/manual.yml": manual }, "add CI");
+    const pull = (await api("POST", `${at}/pulls`, "alice", { title: "Gate", base: "main", head: "gated" })).json;
+    const path = `${at}/pulls/${pull.number}`;
+    for (let i = 0; i < 100 && !(await actions.jobs.countDocuments()); i++) await Bun.sleep(100);
+
+    const seen = (await api("GET", path)).json;
+    expect(seen.checks.blocked).toEqual(["ci.yml / test"]);
+    const refused = await api("POST", `${path}/merge`, "alice", { head: seen.headSha });
+    expect(refused.status).toBe(409);
+    expect(refused.json.error).toContain("checks have not passed");
+
+    await actions.jobs.updateMany({}, { $set: { status: "completed", conclusion: "failure" } });
+    expect((await api("POST", `${path}/merge`, "alice", { head: seen.headSha })).status).toBe(409);
+    await actions.jobs.updateMany({}, { $set: { conclusion: "success" } });
+    expect((await api("POST", `${path}/merge`, "alice", { head: seen.headSha })).status).toBe(200);
+  }, 30_000);
 });

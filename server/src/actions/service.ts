@@ -139,10 +139,11 @@ export class Actions {
   }
 
   /**
-   * The CI jobs of one commit, for a pull request: the latest run of each workflow, and the jobs of
-   * workflows that have not run for it.
+   * The CI jobs of a pull request's head commit: the latest run of each workflow, and the jobs of
+   * workflows that a push of `paths` to `branch` starts but that have not run for it. `blocked` names
+   * those that are not green yet, so the pull request can't be merged.
    */
-  async checks(repo: string, store: RepoStore, commit: string) {
+  async checks(repo: string, store: RepoStore, commit: string, branch: string, paths: string[]) {
     const jobs: Check[] = [];
     const ran = new Set<string>();
     for (const run of await this.runs.find({ repo, commit }).sort({ number: -1 }).toArray()) {
@@ -163,12 +164,16 @@ export class Actions {
       if (ran.has(path)) continue;
       try {
         const wf = parseWorkflow(source);
+        if (!matchesPush(wf, branch, paths)) continue;
         for (const [key, def] of Object.entries(wf.jobs)) {
           jobs.push({ workflow: wf.name ?? path.split("/").pop()!, run: null, name: def.name ?? key, status: "not_run", conclusion: null, startedAt: null, finishedAt: null });
         }
       } catch {} // a broken file gets a failed run when it is pushed
     }
-    return { enabled: await this.enabled(repo), jobs };
+    const enabled = await this.enabled(repo);
+    const green = (c: Check) => c.conclusion === "success" || c.conclusion === "skipped";
+    // with Actions off nothing can turn green, so nothing blocks
+    return { enabled, jobs, blocked: enabled ? jobs.filter((c) => !green(c)).map((c) => `${c.workflow} / ${c.name}`) : [] };
   }
 
   async onPush(ctx: RunContext, push: { branch: string; from: string | null; to: string }) {

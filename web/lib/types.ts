@@ -141,6 +141,8 @@ export interface PullCheck {
 }
 
 export interface PullChecks {
+  /** related jobs that are not green; while any is listed the server refuses the merge */
+  blocked: string[];
   /** Actions is on for the repository */
   enabled: boolean;
   jobs: PullCheck[];
