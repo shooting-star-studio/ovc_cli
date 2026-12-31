@@ -18,7 +18,7 @@ export default async function RepoLayout({
   const repo = await api.repo(owner, name);
   const list = await api.changesets(owner, name, { branch: repo.defaultBranch, limit: 500 });
   const base = `/${repo.owner}/${repo.name}`;
-  const pulls = (await api.pulls(owner, name, "open")).counts.open;
+  const pulls = await api.openPullCount(owner, name);
   return (
     <>
       <div className="rhead rise" style={vars({ "--c": colorOf(`${repo.owner}/${repo.name}`) })}>

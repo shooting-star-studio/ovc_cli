@@ -212,6 +212,11 @@ export const api = {
     apiGet<{ variables: Variable[] }>(`/repos/${repoPath(owner, repo)}/variables`).then((r) => r.variables),
   pulls: (owner: string, repo: string, state: "open" | "closed") =>
     apiGet<PullList>(`/repos/${repoPath(owner, repo)}/pulls?state=${state}`),
+  /** For the tab badge: 0 rather than a failed page on an API from before pull requests. */
+  openPullCount: async (owner: string, repo: string) =>
+    callApi(`/repos/${repoPath(owner, repo)}/pulls?state=open`, {}, await sessionId())
+      .then(async (res) => (res.ok ? ((await res.json()) as PullList).counts.open : 0))
+      .catch(() => 0),
   async compare(owner: string, repo: string, base: string, head: string) {
     const params = new URLSearchParams({ base, head });
     const r = await apiGet<WireComparison & { ahead: number }>(`/repos/${repoPath(owner, repo)}/compare?${params}`);
