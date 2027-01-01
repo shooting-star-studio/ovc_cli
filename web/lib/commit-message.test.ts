@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test";
-import { parseBody } from "./commit-message";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { parseBody } from "./commit-message.ts";
 
 test("turns a squash body into one list and names each co-author once", () => {
   const body = `
@@ -14,7 +15,7 @@ Values are sealed.
 ---------
 
 Co-authored-by: Claude <noreply@anthropic.com>`;
-  expect(parseBody(body)).toEqual({
+  assert.deepEqual(parseBody(body), {
     parts: [
       {
         type: "list",
@@ -30,6 +31,6 @@ Co-authored-by: Claude <noreply@anthropic.com>`;
 
 test("keeps paragraphs and headings of an ordinary message", () => {
   const { parts } = parseBody("## Why\nThe page ran out\nof memory.\n\n- one\n\nAfter the list.");
-  expect(parts.map((p) => p.type)).toEqual(["h", "p", "list", "p"]);
-  expect(parts[1]).toEqual({ type: "p", text: "The page ran out of memory." });
+  assert.deepEqual(parts.map((p) => p.type), ["h", "p", "list", "p"]);
+  assert.deepEqual(parts[1], { type: "p", text: "The page ran out of memory." });
 });
