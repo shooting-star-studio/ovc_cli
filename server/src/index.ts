@@ -12,6 +12,7 @@ import { AiReviewer } from "./ai/job.ts";
 import { readAiConfig } from "./ai/providers.ts";
 import { pullRoutes } from "./pulls.ts";
 import {
+  ancestorLog,
   firstParentLog,
   hasAncestor,
   MAX_OBJECT_BYTES,
@@ -104,8 +105,10 @@ async function commits({ store: open, url }: Ctx) {
     const headCommit = currentBranch ? (refs.get(currentBranch) ?? null) : null;
     const limit = Math.min(Number(url.searchParams.get("limit")) || 500, 5000);
 
+    // `all=1` lists merged-in changesets too; without it, only the branch's own line
+    const log = url.searchParams.get("all") === "1" ? ancestorLog : firstParentLog;
     const list = [];
-    for await (const [hash, c] of firstParentLog(store, headCommit, limit)) {
+    for await (const [hash, c] of log(store, headCommit, limit)) {
       list.push({ hash, ...c, branches: branchesAt.get(hash) || [], isHead: hash === headCommit });
     }
     return Response.json({ commits: list, currentBranch });
