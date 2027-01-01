@@ -35,6 +35,7 @@ export async function authRoutes(
   principal: () => Promise<Principal | null>,
   server?: { requestIP(r: Request): { address: string } | null },
   purge?: (repoId: string) => Promise<void>,
+  branchOf?: (repoId: string) => Promise<string | null>,
 ): Promise<Response | null> {
   let parts: string[];
   try {
@@ -45,6 +46,9 @@ export async function authRoutes(
   // fixed words stay, names become ":" (by position, so a repo called "members" is still a name)
   const literal = (i: number) => i === 0 || (parts[0] === "auth" && i === 1) || (parts[0] === "repos" && i === 3) || (parts[0] === "orgs" && i === 2);
   const route = `${req.method} /${parts.map((p, i) => (literal(i) ? p : ":")).join("/")}`;
+  // the branch a repository is shown from depends on what was pushed, which only its store knows
+  const shown = async <R extends { id: string; defaultBranch: string }>(repo: R) =>
+    ({ ...repo, defaultBranch: (await branchOf?.(repo.id)) ?? repo.defaultBranch });
   try {
     switch (route) {
       case "POST /auth/signup": {
@@ -74,12 +78,12 @@ export async function authRoutes(
         return json({ ok: true });
 
       case "GET /repos":
-        return json({ repos: await auth.listRepos(await principal()) });
+        return json({ repos: await Promise.all((await auth.listRepos(await principal())).map(shown)) });
       case "POST /repos":
         return json(await auth.createRepo(requireAuth(await principal()), await body(req)), 201);
       case "GET /repos/:/:": {
         const { repo, role } = await auth.authorize(await principal(), parts[1]!, parts[2]!, "read");
-        return json({ ...auth.describeRepo(repo), role });
+        return json(await shown({ ...auth.describeRepo(repo), role }));
       }
       case "DELETE /repos/:/:": {
         const id = await auth.deleteRepo(await principal(), parts[1]!, parts[2]!);

@@ -32,6 +32,15 @@ export interface RepoStore {
   recordPush?(push: { branch: string; from: string | null; to: string; changesets: [string, Commit][] }): Promise<void>;
 }
 
+/**
+ * `preferred`, unless the repository has branches and that isn't one of them: then `master`, or else
+ * the first by name. A repository imported with only `master` would otherwise look empty.
+ */
+export function pickDefaultBranch(preferred: string, branches: string[]): string {
+  if (!branches.length || branches.includes(preferred)) return preferred;
+  return branches.includes("master") ? "master" : [...branches].sort()[0]!;
+}
+
 export interface StoreProvider {
   readonly kind: "fs" | "cloud";
   /** The store for repository `key` (`owner/repo`, or `default` for the legacy `/api/*` routes). */

@@ -257,6 +257,24 @@ describe.skipIf(!MONGO)("auth", () => {
     }
   });
 
+  test("a repository pushed with only master is shown from master", async () => {
+    await api("POST", "/repos", { sid: alice.sid, body: { name: "old" } });
+    const shown = async () => (await api("GET", "/repos/alice/old", { sid: alice.sid })).json.defaultBranch;
+    expect(await shown()).toBe("main"); // empty: where the first push should go
+    const t = (await api("POST", "/tokens", { sid: alice.sid, body: { name: "o", expiresInDays: 1, scopes: [{ repo: "alice/old", perm: "write" }] } })).json;
+    const repo = await newRepo("a.txt", "a");
+    process.env.OVC_TOKEN = t.token;
+    try {
+      await push(repo, `${base}/alice/old`, "master");
+    } finally {
+      delete process.env.OVC_TOKEN;
+    }
+    expect(await shown()).toBe("master");
+    const listed = (await api("GET", "/repos", { sid: alice.sid })).json.repos.find((r: any) => r.name === "old");
+    expect(listed.defaultBranch).toBe("master");
+    expect((await api("GET", "/alice/old/api/commits", { sid: alice.sid })).json.commits).toHaveLength(1);
+  });
+
   test("secrets and variables: owners only, secret values encrypted and never returned", async () => {
     expect((await api("POST", "/repos", { sid: alice.sid, body: { name: "vault" } })).status).toBe(201);
     expect((await api("POST", "/repos/alice/vault/members", { sid: alice.sid, body: { username: "bob", role: "write" } })).status).toBe(200);

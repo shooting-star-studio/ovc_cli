@@ -454,7 +454,8 @@ export function createServer(
         await actions?.purge(id);
         await provider.destroy!(id);
       });
-      const res = await authRoutes(auth, req, url, who, server, purge);
+      const branchOf = async (id: string) => (await provider.open(id)).defaultBranch();
+      const res = await authRoutes(auth, req, url, who, server, purge, provider.kind === "cloud" ? branchOf : undefined);
       if (res) return res;
       const pulls = await pullRoutes(auth, provider, req, url, who, reviewer!, actions);
       if (pulls) return pulls;

@@ -4,7 +4,7 @@ import { MongoClient, MongoServerError, type Collection, type Db } from "mongodb
 import { isHash } from "@ovc/shared/core/hash.ts";
 import type { Commit } from "@ovc/shared/storage/objects.ts";
 import { MAX_OBJECT_BYTES } from "./history.ts";
-import type { RepoStore, StoreProvider } from "./types.ts";
+import { pickDefaultBranch, type RepoStore, type StoreProvider } from "./types.ts";
 
 type RefDoc = { _id: { r: string; b: string }; commit: string; updatedAt: Date };
 type ChangesetDoc = Omit<Commit, "type"> & { _id: { r: string; h: string }; branch: string; pushedAt: Date };
@@ -133,7 +133,7 @@ export class CloudRepoStore implements RepoStore {
     return res.matchedCount === 1;
   }
   async defaultBranch() {
-    return "main";
+    return pickDefaultBranch("main", [...(await this.listRefs()).keys()]);
   }
 
   async isKnownCommit(hash: string) {
