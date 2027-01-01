@@ -83,6 +83,27 @@ export async function* firstParentLog(store: RepoStore, from: string | null, lim
   }
 }
 
+/**
+ * Every changeset reachable from `from` through any parent, newest commit date first, so merged
+ * branches are listed too. Only the frontier is read ahead, so a limit stays cheap.
+ */
+export async function* ancestorLog(store: RepoStore, from: string | null, limit = Infinity) {
+  if (!from) return;
+  const seen = new Set([from]);
+  const frontier: [string, Commit][] = [[from, await readCommit(store, from)]];
+  for (let n = 0; n < limit && frontier.length; n++) {
+    const next = frontier.shift()!;
+    yield next;
+    for (const p of next[1].parents) {
+      if (seen.has(p)) continue;
+      seen.add(p);
+      const c = await readCommit(store, p);
+      const at = frontier.findIndex(([, other]) => other.commitDate < c.commitDate);
+      frontier.splice(at < 0 ? frontier.length : at, 0, [p, c]);
+    }
+  }
+}
+
 /** A branch name, a full hash, or a unique prefix of a commit on the default branch. */
 export async function resolveRev(store: RepoStore, rev: string): Promise<string> {
   const head = await store.defaultBranch().then((b) => (b ? store.getRef(b) : null));

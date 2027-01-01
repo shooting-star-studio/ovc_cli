@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { blocks } from "@/lib/markdown";
 
 /** `code`, **bold** and [text](https://…) links; other link targets stay plain text. */
-function inline(text: string): ReactNode[] {
+export function inline(text: string): ReactNode[] {
   return text.split(/(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\(https?:\/\/[^\s)]+\))/).map((part, i) => {
     if (part.startsWith("`") && part.endsWith("`") && part.length > 1)
       return (

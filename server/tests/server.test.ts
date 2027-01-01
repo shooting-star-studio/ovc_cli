@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "../src/index.ts";
 import { Repository } from "@ovc/shared/storage/repository.ts";
+import { readCommit, writeCommit, type ChangesetV2 } from "@ovc/shared/storage/objects.ts";
 
 test("server API: init, status, commit, tree", async () => {
   const dir = await mkdtemp(join(tmpdir(), "ovc-server-"));
@@ -92,6 +93,37 @@ test("diff API caps lines per file and per changeset, and flags binary files", a
     expect(one.files[0].truncated).toBe(0);
     const none: any = await fetch(`http://localhost:${server.port}/api/diff?commit=${hash}&path=nope.txt`).then((r) => r.json());
     expect(none.files).toEqual([]);
+  } finally {
+    server.stop();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("commits API lists merged changesets only with all=1", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ovc-server-"));
+  const server = createServer(dir, 0);
+  try {
+    const repo = await Repository.init(dir);
+    const commit = async (name: string) => {
+      await Bun.write(join(dir, name), name);
+      await repo.add(["."]);
+      return (await repo.commit(name))!;
+    };
+    const base = await commit("base");
+    // a side changeset on top of base, then a merge of it into main
+    const side = await commit("side");
+    await Bun.write(repo.branchPath("main"), base + "\n");
+    const main = await commit("main");
+    const head = await readCommit(repo.ovc, main);
+    const merge = await writeCommit(repo.ovc, { ...(head as ChangesetV2), parents: [main, side], message: "merge", commitDate: head.commitDate + 1 });
+    await Bun.write(repo.branchPath("main"), merge + "\n");
+
+    const list = async (query: string) =>
+      ((await fetch(`http://localhost:${server.port}/api/commits${query}`).then((r) => r.json())) as any).commits.map((c: any) => c.hash);
+    expect(await list("")).toEqual([merge, main, base]);
+    const all = await list("?all=1");
+    expect(all.sort()).toEqual([merge, main, side, base].sort());
+    expect(await list("?all=1&limit=1")).toEqual([merge]);
   } finally {
     server.stop();
     await rm(dir, { recursive: true, force: true });
