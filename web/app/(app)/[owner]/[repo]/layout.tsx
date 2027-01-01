@@ -16,7 +16,7 @@ export default async function RepoLayout({
 }) {
   const { owner, repo: name } = await params;
   const repo = await api.repo(owner, name);
-  const list = await api.changesets(owner, name, { branch: repo.defaultBranch, limit: 500 });
+  const list = await api.changesets(owner, name, { branch: repo.defaultBranch, limit: 500, all: true });
   const base = `/${repo.owner}/${repo.name}`;
   const pulls = await api.openPullCount(owner, name);
   return (

@@ -259,8 +259,8 @@ export const api = {
   },
   orgMembers: (name: string) => apiGet<{ members: OrgMember[] }>(`/orgs/${seg(name)}/members`).then((r) => r.members),
 
-  async changesets(owner: string, repo: string, q: { branch: string; limit: number }): Promise<ChangesetList> {
-    const params = new URLSearchParams({ branch: q.branch, limit: String(q.limit) });
+  async changesets(owner: string, repo: string, q: { branch: string; limit: number; all?: boolean }): Promise<ChangesetList> {
+    const params = new URLSearchParams({ branch: q.branch, limit: String(q.limit), ...(q.all && { all: "1" }) });
     const [r, refs] = await Promise.all([
       apiGet<CommitsReply>(`/${repoPath(owner, repo)}/api/commits?${params}`),
       // an API from before GET /api/refs answers 404; fall back to the names seen on the log

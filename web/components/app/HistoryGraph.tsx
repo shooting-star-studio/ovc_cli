@@ -34,6 +34,7 @@ export function HistoryGraph({ graph, href, tips }: { graph: Graph; href: (hash:
   const main = rows.filter((r) => r.lane === 0);
   const height = y + PAD;
   const merges = new Set(graph.forks.map((f) => f.from));
+  const x = (row: number) => X[rows[row]!.lane]!;
 
   return (
     <div className="graph">
@@ -43,8 +44,8 @@ export function HistoryGraph({ graph, href, tips }: { graph: Graph; href: (hash:
           const top = rows[from]!.mid;
           const first = rows[side[0]!]!.mid;
           const last = rows[side[side.length - 1]!]!.mid;
-          const end = to === null ? "" : `C${X[1]} ${last + 30} ${X[0]} ${rows[to]!.mid - 30} ${X[0]} ${rows[to]!.mid}`;
-          return <path key={from} d={`M${X[0]} ${top}C${X[0]} ${top + 24} ${X[1]} ${first - 30} ${X[1]} ${first}V${last}${end}`} stroke="light-dark(#1a2c7f,#a5b4fc)" strokeOpacity={0.8} />;
+          const end = to === null ? "" : `C${X[1]} ${last + 30} ${x(to)} ${rows[to]!.mid - 30} ${x(to)} ${rows[to]!.mid}`;
+          return <path key={`${from}-${side[0]}`} d={`M${x(from)} ${top}C${x(from)} ${top + 24} ${X[1]} ${first - 30} ${X[1]} ${first}V${last}${end}`} stroke="light-dark(#1a2c7f,#a5b4fc)" strokeOpacity={0.8} />;
         })}
       </svg>
       <ol className="glist">

@@ -1,4 +1,4 @@
-// The history graph: the branch's first-parent line in lane 0, merged-in changesets in lane 1.
+// The history graph: the branch's first-parent line in lane 0, everything merged into it in lane 1.
 import type { Changeset } from "./types";
 
 export interface GraphRow {
@@ -7,28 +7,29 @@ export interface GraphRow {
 }
 export interface Graph {
   rows: GraphRow[];
-  /** One per merge whose side line is known: the merge's row, the side rows, the base's row (if listed). */
+  /** One per merged line: the merge's row, the line's rows, and the row it forked from (if listed). */
   forks: { from: number; side: number[]; to: number | null }[];
 }
 
-/** `main` is newest first; `others` are changesets from other branches' logs. */
-export function graph(main: Changeset[], others: Changeset[]): Graph {
-  const known = new Map(others.map((c) => [c.hash, c]));
-  const onMain = new Set(main.map((c) => c.hash));
+/** `list` is every changeset reachable from `head`, newest first. */
+export function graph(list: Changeset[], head: string | null): Graph {
+  const at = new Map(list.map((c, i) => [c.hash, i]));
+  const main = new Set<string>();
+  for (let h = head ?? list[0]?.hash; h && at.has(h); h = list[at.get(h)!]!.parents[0]) main.add(h);
+  const rows: GraphRow[] = list.map((c) => ({ c, lane: main.has(c.hash) ? 0 : 1 }));
   const used = new Set<string>();
-  const rows: GraphRow[] = [];
-  const pending: { from: number; side: number[]; base: string | undefined }[] = [];
-  for (const c of main) {
-    const from = rows.push({ c, lane: 0 }) - 1;
-    const side: number[] = [];
-    let h = c.parents[1];
-    for (let s = h ? known.get(h) : undefined; s && !onMain.has(s.hash) && !used.has(s.hash); s = h ? known.get(h) : undefined) {
-      used.add(s.hash);
-      side.push(rows.push({ c: s, lane: 1 }) - 1);
-      h = s.parents[0];
+  const forks: Graph["forks"] = [];
+  list.forEach((c, from) => {
+    for (const parent of c.parents.slice(1)) {
+      const side: number[] = [];
+      let h: string | undefined = parent;
+      while (h && at.has(h) && !main.has(h) && !used.has(h)) {
+        used.add(h);
+        side.push(at.get(h)!);
+        h = list[at.get(h)!]!.parents[0];
+      }
+      if (side.length) forks.push({ from, side, to: at.get(h ?? "") ?? null });
     }
-    if (side.length) pending.push({ from, side, base: h });
-  }
-  const at = new Map(rows.map((r, i) => [r.c.hash, i]));
-  return { rows, forks: pending.map(({ from, side, base }) => ({ from, side, to: at.get(base ?? "") ?? null })) };
+  });
+  return { rows, forks };
 }

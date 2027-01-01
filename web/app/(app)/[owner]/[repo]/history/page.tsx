@@ -19,8 +19,6 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 }
 
 const PAGE = 30;
-/** shortcut: merged lines are drawn from the logs of at most this many other branches; a deleted branch leaves no line until the API can list a merge's second parent. */
-const BRANCHES = 10;
 
 export default async function HistoryPage({ params, searchParams }: Props) {
   const { owner, repo: name } = await params;
@@ -29,19 +27,9 @@ export default async function HistoryPage({ params, searchParams }: Props) {
   const branch = q.branch || repo.defaultBranch;
   // The API pages by limit only, so "Show more" asks again for a longer list.
   const limit = Math.min(Math.max(Number(q.limit) || PAGE, PAGE), 5000);
-  const list = await api.changesets(owner, name, { branch, limit });
+  const list = await api.changesets(owner, name, { branch, limit, all: true });
   const base = `/${repo.owner}/${repo.name}`;
-  const others = list.changesets.some((c) => c.parents.length > 1)
-    ? (
-        await Promise.all(
-          Object.keys(list.heads)
-            .filter((b) => b !== branch)
-            .slice(0, BRANCHES)
-            .map((b) => api.changesets(owner, name, { branch: b, limit })),
-        )
-      ).flatMap((l) => l.changesets)
-    : [];
-  const g = graph(list.changesets, others);
+  const g = graph(list.changesets, list.head);
   const tips = new Map(Object.entries(list.heads).filter(([b]) => b !== branch).map(([b, hash]) => [hash, b]));
   const url = (more: number) => `${base}/history?${new URLSearchParams({ branch, limit: String(more) })}`;
 

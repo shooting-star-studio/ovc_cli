@@ -15,13 +15,21 @@ test("perDay buckets by UTC day and drops what is out of range", () => {
 });
 
 test("graph puts merged changesets in lane 1 and finds the fork point", () => {
-  const g = graph([cs("m", "a", "s2"), cs("a", "base"), cs("base")], [cs("s2", "s1"), cs("s1", "base")]);
-  assert.deepEqual(g.rows.map((r) => [r.c.hash, r.lane]), [["m", 0], ["s2", 1], ["s1", 1], ["a", 0], ["base", 0]]);
-  assert.deepEqual(g.forks, [{ from: 0, side: [1, 2], to: 4 }]);
+  const g = graph([cs("m", "a", "s2"), cs("s2", "s1"), cs("a", "base"), cs("s1", "base"), cs("base")], "m");
+  assert.deepEqual(g.rows.map((r) => [r.c.hash, r.lane]), [["m", 0], ["s2", 1], ["a", 0], ["s1", 1], ["base", 0]]);
+  assert.deepEqual(g.forks, [{ from: 0, side: [1, 3], to: 4 }]);
+});
+
+test("graph draws a merge made inside a merged branch", () => {
+  const g = graph([cs("m", "a", "b"), cs("b", "b0", "n"), cs("n", "a"), cs("b0", "a"), cs("a")], "m");
+  assert.deepEqual(g.forks, [
+    { from: 0, side: [1, 3], to: 4 },
+    { from: 1, side: [2], to: 4 },
+  ]);
 });
 
 test("graph ignores a merge whose side line is not listed", () => {
-  assert.deepEqual(graph([cs("m", "a", "gone"), cs("a")], []).forks, []);
+  assert.deepEqual(graph([cs("m", "a", "gone"), cs("a")], "m").forks, []);
 });
 
 test("activity lists merges and joins, not the owner's own membership", () => {
