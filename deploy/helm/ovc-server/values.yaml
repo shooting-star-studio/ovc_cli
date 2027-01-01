@@ -56,7 +56,8 @@ web:
   podSecurityContext: {}
 
 # ---------------------------------------------------------------- secrets
-# Secret ovc-api (OVC_PROXY_SECRET, shared by ovc-api and web) and Secret ovc-mongo
+# Secret ovc-api (OVC_PROXY_SECRET, shared by ovc-api and web; OVC_SECRETS_KEY, ovc-api only,
+# encrypts repository secrets: keep a copy) and Secret ovc-mongo
 # (root + app credentials, MONGO_URL) are generated once by the chart and
 # looked up on every upgrade, so they never rotate. Both survive `helm uninstall`.
 #

@@ -2,6 +2,7 @@ import { createHash } from "crypto";
 import { join, sep } from "path";
 import type { TreeEntry } from "./remote-client.ts";
 import type { Update } from "./update.ts";
+import type { Progress } from "../storage/sync.ts";
 import { OVC_DIR, RELEASE_DIR } from "./paths.ts";
 
 // The state folders live in paths.ts (auth-token.ts needs OVC_DIR too); re-exported for the CLI and daemon.
@@ -43,9 +44,10 @@ export type Request =
   | { cmd: "status" }
   // Server traffic goes through the daemon: the CLI never talks HTTP. `ovc` is the repository's .ovc
   // folder (absolute), where the daemon stores what it downloads; `token` is the CLI's OVC_TOKEN, if set.
-  | { cmd: "push"; ovc: string; commit: string | null; remote: string; branch: string; token?: string }
-  | { cmd: "fetch"; ovc: string; remote: string; branch: string; token?: string }
-  | { cmd: "blobs"; ovc: string; remote: string; hashes: string[]; token?: string }
+  // progress: send `{ progress }` lines before the reply. Opt-in, so a CLI that reads one line still works.
+  | { cmd: "push"; ovc: string; commit: string | null; remote: string; branch: string; token?: string; progress?: boolean }
+  | { cmd: "fetch"; ovc: string; remote: string; branch: string; token?: string; progress?: boolean }
+  | { cmd: "blobs"; ovc: string; remote: string; hashes: string[]; token?: string; progress?: boolean }
   // ovc login: checks a token with the server before the CLI saves it
   | { cmd: "whoami"; origin: string; token: string }
   | { cmd: "shutdown" };
@@ -66,8 +68,11 @@ export type Response =
   | { ok: true; mounts?: { remote: string; mountpoint: string }[]; files?: MountFile[]; result?: unknown }
   | { ok: false; error: string };
 
-/** Sends one JSON request over the daemon socket (a named pipe on Windows) and resolves with the single JSON response line. */
-export function send(req: Request): Promise<Response> {
+/**
+ * Sends one JSON request over the daemon socket (a named pipe on Windows) and resolves with the JSON
+ * response line. Lines before it that hold `{ progress }` go to `onProgress`.
+ */
+export function send(req: Request, onProgress?: (p: Progress) => void): Promise<Response> {
   return new Promise((resolve, reject) => {
     const net = require("net");
     const socket = net.createConnection(SOCK_PATH);
@@ -75,14 +80,23 @@ export function send(req: Request): Promise<Response> {
     socket.on("connect", () => socket.write(JSON.stringify(req) + "\n"));
     socket.on("data", (chunk: Buffer) => {
       buf += chunk.toString("utf8");
-      const nl = buf.indexOf("\n");
-      if (nl === -1) return;
-      socket.end();
-      try {
-        resolve(JSON.parse(buf.slice(0, nl)));
-      } catch {
-        // daemons from before unknown commands got an error reply send back "undefined"
-        reject(new Error(`daemon sent an unexpected reply to '${req.cmd}'; it may be outdated, run ovc daemon restart`));
+      for (let nl = buf.indexOf("\n"); nl !== -1; nl = buf.indexOf("\n")) {
+        const line = buf.slice(0, nl);
+        buf = buf.slice(nl + 1);
+        let msg: unknown;
+        try {
+          msg = JSON.parse(line);
+        } catch {
+          socket.end();
+          // daemons from before unknown commands got an error reply send back "undefined"
+          return reject(new Error(`daemon sent an unexpected reply to '${req.cmd}'; it may be outdated, run ovc daemon restart`));
+        }
+        if (msg && typeof msg === "object" && "progress" in msg) {
+          onProgress?.((msg as { progress: Progress }).progress);
+          continue;
+        }
+        socket.end();
+        return resolve(msg as Response);
       }
     });
     socket.on("error", reject);

@@ -7,15 +7,9 @@ import { DiffSummary } from "@/components/app/DiffSummary";
 import { FileDiffView } from "@/components/DiffView";
 import { fmtDate } from "@/components/ui";
 import { api } from "@/lib/api";
+import { shownDiffs } from "@/lib/diff-budget";
 
 type Props = { params: Promise<{ owner: string; repo: string; hash: string }> };
-
-/**
- * Diffs rendered on one page at most. Each is syntax-highlighted on the server, and rendering all
- * of a changeset with thousands of files ran the web pod out of memory.
- */
-const MAX_SHOWN_FILES = 50;
-const MAX_SHOWN_LINES = 5000;
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { owner, repo, hash } = await params;
@@ -27,14 +21,7 @@ export default async function ChangesetPage({ params }: Props) {
   const diff = await api.diff(owner, repo, hash);
   const c = diff.changeset;
   const base = `/${owner}/${repo}`;
-  // the first files, up to the line budget; always at least one, so a huge single file still shows
-  const shown = [];
-  let lines = 0;
-  for (const f of diff.files) {
-    if (shown.length >= MAX_SHOWN_FILES || (shown.length > 0 && lines + f.hunks.length > MAX_SHOWN_LINES)) break;
-    shown.push(f);
-    lines += f.hunks.length;
-  }
+  const shown = shownDiffs(diff.files);
   const hidden = diff.summary.filesCount - shown.length;
   const [title, ...body] = c.message.split("\n");
   const sameCommitter = c.committer.email === c.author.email && c.committer.name === c.author.name && c.commitDate === c.authorDate;

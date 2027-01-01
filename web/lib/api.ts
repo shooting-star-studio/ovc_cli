@@ -8,6 +8,7 @@ import { apiInternalUrl, isMock, proxySecret, SESSION_COOKIE } from "./config";
 import type {
   AccessToken,
   Changeset,
+  FileDiff,
   ChangesetDiff,
   ChangesetList,
   CommitsReply,
@@ -18,9 +19,18 @@ import type {
   Org,
   OrgMember,
   Repo,
+  Pull,
+  PullComment,
+  PullConflict,
+  PullList,
+  AiSettingsReply,
+  PullAi,
+  PullChecks,
+  Secret,
   TreeEntry,
   TreeReply,
   TreeView,
+  Variable,
   WireCommit,
   WireTreeNode,
 } from "./types";
@@ -100,6 +110,35 @@ const seg = encodeURIComponent;
 const repoPath = (owner: string, repo: string) => `${seg(owner)}/${seg(repo)}`;
 const iso = (ms: number) => new Date(ms).toISOString();
 
+function toFile(f: DiffReply["files"][number]): FileDiff {
+  const binary = f.binary || f.hunks.some((h) => looksBinary(h.text));
+  const shown = binary ? [] : f.hunks.slice(0, MAX_DIFF_LINES);
+  return {
+    path: f.path,
+    status: f.status,
+    additions: f.additions,
+    deletions: f.deletions,
+    binary,
+    truncated: binary ? 0 : f.truncated + f.hunks.length - shown.length,
+    hunks: shown.map((h) => ({ type: h.type === "same" ? "ctx" : h.type, text: h.text })),
+  };
+}
+
+/** What one branch would bring into another, as the compare and pull request routes send it. */
+interface WireComparison {
+  commits: WireCommit[];
+  files: DiffReply["files"];
+  summary: DiffReply["summary"];
+  conflicts: PullConflict[];
+}
+
+const toComparison = (r: WireComparison) => ({
+  changesets: r.commits.map(toChangeset),
+  files: r.files.map(toFile),
+  summary: r.summary,
+  conflicts: r.conflicts,
+});
+
 function toChangeset(c: WireCommit): Changeset {
   return {
     hash: c.hash,
@@ -170,6 +209,44 @@ export const api = {
   repo: (owner: string, repo: string) => apiGet<Repo>(`/repos/${repoPath(owner, repo)}`),
   members: (owner: string, repo: string) =>
     apiGet<{ members: Member[] }>(`/repos/${repoPath(owner, repo)}/members`).then((r) => r.members),
+  secrets: (owner: string, repo: string) =>
+    apiGet<{ secrets: Secret[] }>(`/repos/${repoPath(owner, repo)}/secrets`).then((r) => r.secrets),
+  variables: (owner: string, repo: string) =>
+    apiGet<{ variables: Variable[] }>(`/repos/${repoPath(owner, repo)}/variables`).then((r) => r.variables),
+  pulls: (owner: string, repo: string, state: "open" | "closed") =>
+    apiGet<PullList>(`/repos/${repoPath(owner, repo)}/pulls?state=${state}`),
+  /** For the tab badge: 0 rather than a failed page on an API from before pull requests. */
+  openPullCount: async (owner: string, repo: string) =>
+    callApi(`/repos/${repoPath(owner, repo)}/pulls?state=open`, {}, await sessionId())
+      .then(async (res) => (res.ok ? ((await res.json()) as PullList).counts.open : 0))
+      .catch(() => 0),
+  async compare(owner: string, repo: string, base: string, head: string) {
+    const params = new URLSearchParams({ base, head });
+    const r = await apiGet<WireComparison & { ahead: number }>(`/repos/${repoPath(owner, repo)}/compare?${params}`);
+    return { ahead: r.ahead, ...toComparison(r) };
+  },
+  aiSettings: (owner: string, repo: string) => apiGet<AiSettingsReply>(`/repos/${repoPath(owner, repo)}/ovc-ai`),
+  async pull(owner: string, repo: string, number: string) {
+    if (!/^\d{1,9}$/.test(number)) notFound();
+    const r = await apiGet<
+      WireComparison & {
+        pull: Pull;
+        /** absent on an API from before ovc-ai */
+        ai?: PullAi;
+        checks?: PullChecks | null;
+        /** absent on an API from before assignees */
+        assignees?: string[];
+        assignable?: string[];
+        comments: PullComment[];
+        headSha: string | null;
+        mergeable: "clean" | "conflicts" | "empty" | "missing-branch" | null;
+        canMerge: boolean;
+        canClose: boolean;
+      }
+    >(`/repos/${repoPath(owner, repo)}/pulls/${number}`);
+    const { pull, comments, headSha, mergeable, canMerge, canClose, ai, checks, assignees = [], assignable = [] } = r;
+    return { pull, comments, headSha, mergeable, canMerge, canClose, ai, checks: checks ?? null, assignees, assignable, ...toComparison(r) };
+  },
   tokens: () => apiGet<{ tokens: AccessToken[] }>("/tokens").then((r) => r.tokens),
   orgs: () => apiGet<{ orgs: Org[] }>("/orgs").then((r) => r.orgs),
   /** null when `name` is not an organization the caller belongs to (it may be a user). */
@@ -210,19 +287,7 @@ export const api = {
     return {
       changeset: toChangeset(r.commit),
       summary: r.summary,
-      files: r.files.map((f) => {
-        const binary = f.binary || f.hunks.some((h) => looksBinary(h.text));
-        const shown = binary ? [] : f.hunks.slice(0, MAX_DIFF_LINES);
-        return {
-          path: f.path,
-          status: f.status,
-          additions: f.additions,
-          deletions: f.deletions,
-          binary,
-          truncated: binary ? 0 : f.truncated + f.hunks.length - shown.length,
-          hunks: shown.map((h) => ({ type: h.type === "same" ? "ctx" : h.type, text: h.text })),
-        };
-      }),
+      files: r.files.map(toFile),
     };
   },
 
