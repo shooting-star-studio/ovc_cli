@@ -27,7 +27,7 @@ export default async function FileHistoryPage({ params }: Props) {
   const rev = dec(p.rev);
   const path = p.path.map(dec).join("/");
   const base = `/${p.owner}/${p.repo}`;
-  const log = await api.changesets(p.owner, p.repo, { branch: rev, limit: HISTORY });
+  const log = await api.changesets(p.owner, p.repo, { branch: rev, limit: HISTORY, all: true });
   const hits = log.changesets.filter((c) => touches(c, path));
   const fileHref = [`${base}/tree/${encodeURIComponent(rev)}`, ...p.path].join("/");
 
