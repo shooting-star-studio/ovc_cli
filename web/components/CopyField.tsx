@@ -11,7 +11,8 @@ export function CopyField({ value, highlight = false }: { value: string; highlig
         highlight ? "bg-emerald-950/40 border-emerald-500/40" : "bg-slate-950 border-slate-800"
       }`}
     >
-      <code className="flex-1 font-mono text-xs text-slate-200 whitespace-pre-wrap break-all select-all">{value}</code>
+      {/* select-all only for a single line: on a block it would stop one line being selected */}
+      <code className={`flex-1 font-mono text-xs text-slate-200 whitespace-pre-wrap break-all ${value.includes("\n") ? "" : "select-all"}`}>{value}</code>
       <button
         type="button"
         onClick={async () => {
