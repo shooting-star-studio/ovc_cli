@@ -3,6 +3,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Av } from "@/components/app/bits";
+import { CommitMessage } from "@/components/app/CommitMessage";
 import { DiffSummary } from "@/components/app/DiffSummary";
 import { FileDiffView } from "@/components/DiffView";
 import { fmtDate } from "@/components/ui";
@@ -33,7 +34,7 @@ export default async function ChangesetPage({ params }: Props) {
           <div className="cshead">
             <span className="num">changeset {c.hash}</span>
             <h2>{title}</h2>
-            {body.join("\n").trim() && <p className="mute sm" style={{ margin: 0, whiteSpace: "pre-wrap" }}>{body.join("\n").trim()}</p>}
+            <CommitMessage body={body.join("\n")} />
             <div className="meta">
               <Av name={c.author.name} size={24} />
               <b style={{ color: "light-dark(#000000,#fff)" }}>{c.author.name}</b>
