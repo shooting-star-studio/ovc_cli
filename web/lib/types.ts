@@ -72,6 +72,106 @@ export interface Member {
   addedAt: string;
 }
 
+/** GET /repos/:owner/:repo/secrets items. A secret's value is never sent back. */
+export interface Secret {
+  name: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** GET /repos/:owner/:repo/variables items. */
+export interface Variable extends Secret {
+  value: string;
+}
+
+export type PullState = "open" | "closed" | "merged";
+
+/** A pull request: merge branch `head` into branch `base`. */
+export interface Pull {
+  number: number;
+  title: string;
+  body: string;
+  base: string;
+  head: string;
+  state: PullState;
+  author: string;
+  createdAt: string;
+  closedAt: string | null;
+  mergedAt: string | null;
+  mergedBy: string | null;
+  mergeCommit: string | null;
+}
+
+export interface PullComment {
+  id: string;
+  author: string;
+  /** written by ovc-ai */
+  bot?: boolean;
+  body: string;
+  createdAt: string;
+}
+
+/** GET|PUT /repos/:owner/:repo/ovc-ai */
+export interface AiSettingsReply {
+  enabled: boolean;
+  /** a model is set, the repository's own or the server's */
+  configured: boolean;
+  /** whose model reviews */
+  source: "repo" | "server" | null;
+  provider: AiProvider | null;
+  model: string | null;
+  /** unset = the model's default */
+  effort: AiEffort | null;
+  /** the repository's own base URL; null = the provider's own API */
+  baseUrl: string | null;
+  /** the repository has an API key saved (it is never sent back) */
+  hasKey: boolean;
+  /** the server's model, used when the repository has none */
+  serverModel: { provider: AiProvider; model: string } | null;
+  canManage: boolean;
+}
+
+export type AiProvider = "openai" | "anthropic" | "gemini";
+export type AiEffort = "low" | "medium" | "high" | "xhigh" | "max";
+
+/** `ai` on GET /repos/:owner/:repo/pulls/:number */
+export interface PullAi {
+  enabled: boolean;
+  configured: boolean;
+  canRun: boolean;
+  review: { status: "running" | "done" | "error"; headSha: string; error: string | null } | null;
+}
+
+/** One CI job of a pull request's head commit; `run` is null for a job that has not run. */
+export interface PullCheck {
+  workflow: string;
+  run: number | null;
+  name: string;
+  status: "waiting" | "expanding" | "queued" | "in_progress" | "completed" | "not_run";
+  conclusion: "success" | "failure" | "cancelled" | "skipped" | null;
+  startedAt: string | null;
+  finishedAt: string | null;
+}
+
+export interface PullChecks {
+  /** related jobs that are not green; while any is listed the server refuses the merge */
+  blocked: string[];
+  /** Actions is on for the repository */
+  enabled: boolean;
+  jobs: PullCheck[];
+}
+
+export interface PullConflict {
+  path: string;
+  kind: string;
+}
+
+/** GET /repos/:owner/:repo/pulls?state=open|closed (closed includes merged). */
+export interface PullList {
+  pulls: Pull[];
+  counts: { open: number; closed: number };
+}
+
 export type OrgRole = "member" | "owner";
 /** What every organization member gets on all of its repositories. */
 export type BaseRole = "none" | "read" | "write";

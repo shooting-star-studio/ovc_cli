@@ -62,9 +62,72 @@ export type RepoDoc = {
   nameKey: string;
   defaultBranch: string;
   createdAt: Date;
+  /** ovc-ai reviews this repository's pull requests; true once an owner chose a model */
+  aiReview?: boolean;
+  /** the repository's own model for ovc-ai; unset with aiReview = the server's (OVC_AI_*) */
+  ai?: RepoAiDoc;
+};
+
+/** `keySealed` is the API key encrypted with OVC_SECRETS_KEY (see seal.ts); it is never returned. */
+export type RepoAiDoc = {
+  provider: "openai" | "anthropic" | "gemini";
+  model: string;
+  effort?: "low" | "medium" | "high" | "xhigh" | "max";
+  baseUrl?: string;
+  keySealed?: string;
 };
 
 export type MemberDoc = { _id: { repo: ObjectId; user: ObjectId }; role: Role; addedAt: Date };
+
+/**
+ * Actions configuration of a repository. `_id.name` is upper-cased, so names are unique ignoring case;
+ * `label` is the name as typed. Field order in `_id` matters.
+ */
+export type ConfigId = { repo: ObjectId; name: string };
+/** `sealed` is the encrypted value (see seal.ts); the plain value is never stored or returned. */
+export type SecretDoc = { _id: ConfigId; label?: string; sealed: string; createdAt: Date; updatedAt: Date };
+export type VariableDoc = { _id: ConfigId; label?: string; value: string; createdAt: Date; updatedAt: Date };
+
+export type PullState = "open" | "closed" | "merged";
+/** A request to merge branch `head` into branch `base`. `number` counts per repository. */
+export type PullDoc = {
+  _id: ObjectId;
+  repo: ObjectId;
+  number: number;
+  title: string;
+  body: string;
+  base: string;
+  head: string;
+  state: PullState;
+  author: ObjectId;
+  assignees?: ObjectId[];
+  createdAt: Date;
+  closedAt?: Date;
+  mergedAt?: Date;
+  mergedBy?: ObjectId;
+  mergeCommit?: string;
+  /** the commits compared when it was closed or merged */
+  baseSha?: string;
+  headSha?: string;
+};
+export type CommentDoc = { _id: ObjectId; repo: ObjectId; pull: ObjectId; author: ObjectId; body: string; createdAt: Date; bot?: boolean };
+/** One ovc-ai review of a pull request at one head commit. */
+export type ReviewDoc = {
+  _id?: ObjectId;
+  repo: ObjectId;
+  pull: ObjectId;
+  headSha: string;
+  status: "running" | "done" | "error";
+  startedAt: Date;
+  /** written every 30 s while running; a review whose beat stops was lost with its process */
+  beatAt?: Date;
+  finishedAt?: Date;
+  error?: string;
+  inputTokens?: number;
+  outputTokens?: number;
+};
+/** Last pull request number given out in repository `_id`. */
+export type CounterDoc = { _id: ObjectId; seq: number };
 
 /** Failed logins per key (`u:<username>` or `ip:<address>`), expiring at `resetAt`. */
 export type AttemptDoc = { _id: string; count: number; resetAt: Date };
@@ -78,6 +141,12 @@ export const collections = (db: Db) => ({
   orgs: db.collection<OrgDoc>("orgs"),
   orgMembers: db.collection<OrgMemberDoc>("org_members"),
   attempts: db.collection<AttemptDoc>("login_attempts"),
+  secrets: db.collection<SecretDoc>("repo_secrets"),
+  variables: db.collection<VariableDoc>("repo_variables"),
+  pulls: db.collection<PullDoc>("pull_requests"),
+  comments: db.collection<CommentDoc>("pull_comments"),
+  counters: db.collection<CounterDoc>("pull_counters"),
+  reviews: db.collection<ReviewDoc>("pull_reviews"),
 });
 export type Collections = ReturnType<typeof collections>;
 
@@ -95,5 +164,15 @@ export async function ensureIndexes(db: Db) {
     c.orgs.createIndex({ name: 1 }, { unique: true }),
     c.orgMembers.createIndex({ "_id.user": 1 }),
     c.attempts.createIndex({ resetAt: 1 }, { expireAfterSeconds: 0 }),
+    c.secrets.createIndex({ "_id.repo": 1 }),
+    c.variables.createIndex({ "_id.repo": 1 }),
+    c.pulls.createIndex({ repo: 1, number: 1 }, { unique: true }),
+    // one open pull request per pair of branches
+    c.pulls.createIndex({ repo: 1, base: 1, head: 1 }, { unique: true, partialFilterExpression: { state: "open" } }),
+    c.comments.createIndex({ pull: 1, createdAt: 1 }),
+    c.comments.createIndex({ repo: 1 }),
+    c.reviews.createIndex({ pull: 1, headSha: 1 }, { unique: true }),
+    c.reviews.createIndex({ repo: 1 }),
+    c.reviews.createIndex({ status: 1, beatAt: 1 }),
   ]);
 }

@@ -21,6 +21,8 @@ export const errorResponse = (e: unknown) =>
  *   GET|POST /tokens    DELETE /tokens/:id
  *   GET|POST /repos     GET|DELETE /repos/:owner/:repo
  *   GET|POST /repos/:owner/:repo/members   DELETE /repos/:owner/:repo/members/:username
+ *   GET /repos/:owner/:repo/secrets     PUT|DELETE /repos/:owner/:repo/secrets/:name
+ *   GET /repos/:owner/:repo/variables   PUT|DELETE /repos/:owner/:repo/variables/:name
  *   GET|POST /orgs      GET|PATCH|DELETE /orgs/:org
  *   GET|POST /orgs/:org/members   DELETE /orgs/:org/members/:username
  *
@@ -91,6 +93,21 @@ export async function authRoutes(
         return json(await auth.setMember(await principal(), parts[1]!, parts[2]!, await body(req)));
       case "DELETE /repos/:/:/members/:":
         await auth.removeMember(await principal(), parts[1]!, parts[2]!, parts[4]!);
+        return json({ ok: true });
+
+      case "GET /repos/:/:/secrets":
+        return json({ secrets: await auth.listSecrets(await principal(), parts[1]!, parts[2]!) });
+      case "PUT /repos/:/:/secrets/:":
+        return json(await auth.setSecret(await principal(), parts[1]!, parts[2]!, parts[4]!, await body(req)));
+      case "DELETE /repos/:/:/secrets/:":
+        await auth.deleteSecret(await principal(), parts[1]!, parts[2]!, parts[4]!);
+        return json({ ok: true });
+      case "GET /repos/:/:/variables":
+        return json({ variables: await auth.listVariables(await principal(), parts[1]!, parts[2]!) });
+      case "PUT /repos/:/:/variables/:":
+        return json(await auth.setVariable(await principal(), parts[1]!, parts[2]!, parts[4]!, await body(req)));
+      case "DELETE /repos/:/:/variables/:":
+        await auth.deleteVariable(await principal(), parts[1]!, parts[2]!, parts[4]!);
         return json({ ok: true });
 
       case "GET /orgs":

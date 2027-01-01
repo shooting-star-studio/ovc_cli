@@ -12,8 +12,12 @@ export function makeIgnore(text: string): IsIgnored {
     .map((l) => l.trim().replace(/\/$/, ""))
     .filter((l) => l && !l.startsWith("#"))
     .map((p) => new Bun.Glob(p));
-  // .ovc is always ignored so the repo never snapshots itself.
-  return (relPath, name) => relPath === ".ovc" || globs.some((g) => g.match(name) || g.match(relPath));
+  return (relPath, name) => {
+    // .ovc is never snapshotted, so the repo can't swallow itself; its workflows are the one exception
+    if (relPath === ".ovc" || relPath === ".ovc/workflows") return false;
+    if (relPath.startsWith(".ovc/") && !relPath.startsWith(".ovc/workflows/")) return true;
+    return globs.some((g) => g.match(name) || g.match(relPath));
+  };
 }
 
 /** The ignore file at a working copy's root: committed, so everyone who clones gets the same rules. */
