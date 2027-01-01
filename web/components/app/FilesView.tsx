@@ -22,7 +22,7 @@ export async function FilesView({ repo, rev, segments }: { repo: Repo; rev: stri
   const path = segments.join("/");
   const base = `/${owner}/${name}`;
   // `rev` is a branch when the API has history for it; otherwise it should be a changeset hash.
-  const log = await api.changesets(owner, name, { branch: rev, limit: HISTORY });
+  const log = await api.changesets(owner, name, { branch: rev, limit: HISTORY, all: true });
   const isBranch = log.changesets.length > 0;
   if (!isBranch && !/^[0-9a-f]{4,64}$/i.test(rev)) {
     return rev === repo.defaultBranch && repo.role !== "read" && !path ? (
